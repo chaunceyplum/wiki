@@ -96,3 +96,33 @@ CREATE TABLE IF NOT EXISTS public.posts (
   updated_at    timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS posts_public_idx ON public.posts (published_at DESC) WHERE status = 'published';
+
+-- Claude Code conversations. A session is one wiki page; a long session continues on a new page (part 2, 3, ...).
+CREATE TABLE IF NOT EXISTS public.conversations (
+  id                  bigserial PRIMARY KEY,
+  session_id          text NOT NULL,
+  part                int NOT NULL DEFAULT 1,
+  project             text NOT NULL,
+  origin_url          text,
+  -- NULL after you delete the page in the wiki; the rest of that session is then ignored.
+  page_id             bigint UNIQUE REFERENCES public.pages(id) ON DELETE SET NULL,
+  -- The page revision written by the last sync. If the page has moved past it, you edited it by hand.
+  synced_revision_id  bigint,
+  -- True once you've edited the page: new turns are added at the end and your text is kept.
+  edited              boolean NOT NULL DEFAULT false,
+  created_at          timestamptz NOT NULL DEFAULT now(),
+  updated_at          timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (session_id, part)
+);
+CREATE INDEX IF NOT EXISTS conversations_updated_idx ON public.conversations (updated_at DESC);
+
+-- One row per question and answer. Deleting the page deletes the text here too.
+CREATE TABLE IF NOT EXISTS public.turns (
+  id          bigserial PRIMARY KEY,
+  page_id     bigint NOT NULL REFERENCES public.pages(id) ON DELETE CASCADE,
+  turn_key    text NOT NULL,
+  prompt      text NOT NULL,
+  answer      text NOT NULL DEFAULT '',
+  asked_at    timestamptz NOT NULL,
+  UNIQUE (page_id, turn_key)
+);

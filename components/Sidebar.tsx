@@ -75,6 +75,7 @@ export function Sidebar({ pages }: { pages: NavPage[] }) {
     <aside className="sidebar">
       <nav className="sidebar-links">
         {navLink("/artifacts", "Artifacts")}
+        {navLink("/conversations", "Conversations")}
         {navLink("/posts", "Blog posts")}
         {navLink("/recent", "Recent changes")}
         {navLink("/tags", "Tags")}

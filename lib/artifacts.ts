@@ -113,6 +113,30 @@ export function bodyOf(format: string, content: string, title: string): string {
 
 const SELECT = `SELECT a.*, p.slug, p.title FROM public.artifacts a LEFT JOIN public.pages p ON p.id = a.page_id`;
 
+/** The page a project's synced content is filed under. */
+export async function projectPage(wiki: Wiki, project: string): Promise<string> {
+  const root = slugify(ROOT_TITLE);
+  if (!(await wiki.findPage(root))) {
+    await wiki.createPage({ title: ROOT_TITLE, body: "Everything synced from Claude Code, grouped by project.\n" });
+  }
+  const slug = slugify(project);
+  if (!(await wiki.findPage(slug))) {
+    await wiki.createPage({ title: project, parentSlug: root, tags: ["project"] });
+  }
+  return slug;
+}
+
+/** Page titles are unique, but every repo has a README. Tries each suffix in turn, then numbers. */
+export async function freeTitle(wiki: Wiki, title: string, suffixes: string[]): Promise<string> {
+  for (const t of [title, ...suffixes.map((s) => `${title} (${s})`)]) {
+    if (!(await wiki.findPage(slugify(t)))) return t;
+  }
+  for (let n = 2; ; n++) {
+    const t = `${title.slice(0, 60)} (${suffixes[0].slice(0, 40)}) ${n}`;
+    if (!(await wiki.findPage(slugify(t)))) return t;
+  }
+}
+
 export class Artifacts {
   constructor(private db: Db) {}
 
@@ -206,8 +230,8 @@ export class Artifacts {
         return { status: "updated" as const, slug: page.slug };
       }
 
-      const parentSlug = await this.projectPage(wiki, project);
-      const title = await this.freeTitle(wiki, titleOf(path, content), project, path);
+      const parentSlug = await projectPage(wiki, project);
+      const title = await freeTitle(wiki, titleOf(path, content), [project, `${project}/${path}`]);
       const page = await wiki.createPage({
         title,
         body: bodyOf(format, content, title),
@@ -242,28 +266,5 @@ export class Artifacts {
       page.revisionId,
       id,
     ]);
-  }
-
-  private async projectPage(wiki: Wiki, project: string): Promise<string> {
-    const root = slugify(ROOT_TITLE);
-    if (!(await wiki.findPage(root))) {
-      await wiki.createPage({ title: ROOT_TITLE, body: "Everything synced from Claude Code, grouped by project.\n" });
-    }
-    const slug = slugify(project);
-    if (!(await wiki.findPage(slug))) {
-      await wiki.createPage({ title: project, parentSlug: root, tags: ["project"] });
-    }
-    return slug;
-  }
-
-  /** Page titles are unique, but every repo has a README. */
-  private async freeTitle(wiki: Wiki, title: string, project: string, path: string): Promise<string> {
-    for (const t of [title, `${title} (${project})`, `${title} (${project}/${path})`]) {
-      if (!(await wiki.findPage(slugify(t)))) return t;
-    }
-    for (let n = 2; ; n++) {
-      const t = `${title.slice(0, 60)} (${project.slice(0, 40)}) ${n}`;
-      if (!(await wiki.findPage(slugify(t)))) return t;
-    }
   }
 }

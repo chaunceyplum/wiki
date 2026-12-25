@@ -2,6 +2,7 @@ import "server-only";
 import { NextResponse } from "next/server";
 import { getPool, pgDb } from "./db";
 import { Artifacts } from "./artifacts";
+import { Conversations } from "./conversations";
 import { Posts } from "./posts";
 import { Wiki, WikiError } from "./wiki";
 
@@ -10,6 +11,7 @@ export function getWiki(): Wiki {
 }
 
 export const getArtifacts = () => new Artifacts(pgDb(getPool()));
+export const getConversations = () => new Conversations(pgDb(getPool()));
 export const getPosts = () => new Posts(pgDb(getPool()));
 
 /** Wrap a route handler so WikiErrors become JSON responses with the right status. */
