@@ -1,0 +1,27 @@
+diff --git a/public/_redirects b/public/_redirects
+index f824337..247b7c0 100644
+--- a/public/_redirects
++++ b/public/_redirects
+@@ -1 +1,4 @@
+-/* /index.html 200
+\ No newline at end of file
++/blog https://WIKI_HOST/blog 200
++/blog/* https://WIKI_HOST/blog/:splat 200
++/_next/* https://WIKI_HOST/_next/:splat 200
++/* /index.html 200
+diff --git a/src/components/MyNav.js b/src/components/MyNav.js
+index 35fdbc5..4d48494 100644
+--- a/src/components/MyNav.js
++++ b/src/components/MyNav.js
+@@ -68,6 +68,11 @@ const MyNav = () => {
+                     </Link>
+                   </Nav.Link>
+                 </Nav.Item> */}
++                <Nav.Item>
++                  <Nav.Link className='text-center text-white' href='/blog'>
++                    Blog
++                  </Nav.Link>
++                </Nav.Item>
+                 <Nav.Item>
+                   <Nav.Link className='text-center text-white'>
+                     <Link activeClass='active' spy to='Contact'>

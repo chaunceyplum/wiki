@@ -1,0 +1,19 @@
+/* The purple comes from chaunceyplummer.com, so the blog reads as part of the same site. */
+.blog { --accent: #6d1fc4; --accent-soft: #f1e8fb; max-width: 700px; margin: 0 auto; padding: 0 20px 96px; }
+.blog-bar { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 24px 0; margin-bottom: 48px; border-bottom: 1px solid var(--border); }
+.blog-name { color: var(--text); font-weight: 650; }
+.blog-bar nav { display: flex; gap: 20px; font-size: 14px; }
+.blog time { color: var(--muted); font-size: 14px; }
+.blog-list { list-style: none; margin: 0; padding: 0; }
+.blog-list li + li { margin-top: 44px; }
+.blog-list h2 { font-family: var(--serif); font-size: 26px; line-height: 1.25; margin: 4px 0 6px; text-wrap: balance; }
+.blog-list h2 a { color: var(--text); }
+.blog-list h2 a:hover { color: var(--accent); }
+.blog-list p { margin: 0; color: var(--muted); font-size: 16px; }
+.post-header { margin-bottom: 36px; }
+.post-header h1 { font-family: var(--serif); font-size: clamp(30px, 6vw, 42px); line-height: 1.15; letter-spacing: -.015em; margin: 8px 0 12px; text-wrap: balance; }
+.post-summary { margin: 0; font-size: 19px; line-height: 1.5; color: var(--muted); }
+.blog .prose { font-size: 17.5px; line-height: 1.72; }
+.blog-empty { color: var(--muted); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (prefers-color-scheme: dark) { .blog { --accent: #c79bf5; --accent-soft: #33234a; } }
