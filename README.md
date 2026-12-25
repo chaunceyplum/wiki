@@ -1,6 +1,6 @@
 # Wiki
 
-A personal wiki on Next.js 16 + Postgres (your existing RDS). It collects what Claude Code writes, and publishes the pages you choose as a blog.
+A personal wiki on Next.js 16 + Postgres (your existing RDS). It collects what Claude Code writes and what you ask it, and publishes the pages you choose as a blog.
 
 - **Markdown + `[[wiki links]]`**: `[[Page]]` or `[[Page|label]]`. Links to missing pages show red, and clicking one creates the page. Backlinks show at the bottom of every page.
 - **Full-text search**: Postgres `tsvector` + GIN. Stemmed matching (stitching ≈ stitch), prefix matching while you type, highlighted snippets, and `tag:foo` filters.
@@ -38,7 +38,7 @@ npm run dev                    # http://localhost:3000
 
 **RDS notes**
 
-- The tables are `pages`, `revisions`, `links`, `artifacts` and `posts`, in the `public` schema. Use a database of its own, because those names are easy to clash with. `db:migrate` stops without changing anything if other tables already use them.
+- The tables are `pages`, `revisions`, `links`, `artifacts`, `conversations`, `turns` and `posts`, in the `public` schema. Use a database of its own, because those names are easy to clash with. `db:migrate` stops without changing anything if other tables already use them.
 - The DB user needs `CREATE` on the `public` schema to run the migration, and should own the tables.
 - TLS: set `DATABASE_SSL=verify` and `DATABASE_CA_PATH` to the [RDS CA bundle](https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem) to verify the server certificate. The default `require` encrypts but doesn't verify. Leave `sslmode` out of the URL.
 - `DATABASE_POOL_MAX` (default 5) caps connections, since RDS connection slots are shared with your other projects.
@@ -67,7 +67,36 @@ node ~/.claude/wiki-sync/wiki-sync.mjs backfill --dry-run   # check the list, th
 - HTML artifacts run in a sandboxed frame with no access to your wiki session.
 - Old plans aren't backfilled, because nothing records which repo they came from. Send the ones you want with `push ~/.claude/plans/x.md --project NAME`.
 
-`WIKI_API_TOKEN` can read pages, add artifacts and add drafts. It can't edit, delete or publish.
+`WIKI_API_TOKEN` can read pages and add artifacts, conversations and drafts. It can't edit, delete or publish.
+
+### Conversations
+
+Off until you turn it on for a repo:
+
+```bash
+node ~/.claude/wiki-sync/wiki-sync.mjs enable --conversations     # --no-conversations turns it off again
+```
+
+- **What's saved:** each question you type and Claude's closing answer. Tool calls, their output and the notes Claude writes while working are left out.
+- **When:** at the end of each turn. A turn you interrupt is saved with the next one that finishes.
+- **Where:** one page per session under *project* conversations, and listed under **Conversations**. A very long session continues on a second page.
+- **Secrets are masked, not refused**, on your machine and again on the server. This catches common formats, not everything, so treat these pages as private.
+- **Your edits are kept.** After you edit a page, new turns are added at the end. Deleting a page deletes its text and ignores the rest of that session.
+
+### Cloud sessions
+
+Cloud sessions can't see the hooks in your home folder, so the hooks go in the repo:
+
+```bash
+node cli/wiki-sync.mjs cloud ~/code/some-repo --url https://your-wiki    # --url isn't needed after setup
+```
+
+1. Commit `.claude/settings.json` and `.claude/wiki-sync/`, and merge them to the branch your cloud sessions start from.
+2. In the cloud environment's settings, add a network secret for the wiki's host: header `Authorization`, prefix `Bearer`, value `WIKI_API_TOKEN`. This also lets sessions reach the host. The token isn't in the repo or visible to the session.
+
+Files and conversations both sync; add `--no-conversations` for files only. Everyone who runs cloud sessions on the repo in an environment with that secret will sync to your wiki, so keep this to repos only you use. These hooks do nothing on your own computer. Run `cloud` again after updating the script.
+
+Chats on claude.ai aren't captured, because they have no hooks.
 
 ## Blog
 
@@ -92,7 +121,7 @@ sed 's/WIKI_HOST/wiki.example.com/' /path/to/wiki/portfolio/blog.patch | git app
 | | |
 |---|---|
 | `npm run dev` | Dev server |
-| `npm test` | Data-layer + markdown tests on PGlite (24 tests) |
+| `npm test` | Data-layer and markdown tests on PGlite, and the sync hooks against a stand-in server (35 tests) |
 | `npm run typecheck` | TypeScript |
 | `npm run build && npm start` | Production build (`output: "standalone"`). `npm start` reads env vars from the environment, not from `.env.local` |
 | `npm run db:migrate` | Apply `db/schema.sql` (idempotent) and seed if empty |
@@ -122,9 +151,10 @@ app/login/           sign-in page
 components/          Markdown, Editor (CodeMirror), CommandPalette (MiniSearch), Sidebar, Diff
 lib/wiki.ts          all domain logic + SQL (one class, DB-agnostic via a tiny Db interface)
 lib/artifacts.ts     storing Claude Code files and keeping their pages in sync
+lib/conversations.ts storing questions and answers, one page per session
 lib/posts.ts         blog drafts, publish checks
 app/blog/            the public blog
-cli/                 wiki-sync: hooks, backfill, drafts
+cli/                 wiki-sync: hooks, transcript reader, backfill, drafts
 claude/skills/       the /blog-draft skill
 lib/markdown.ts      remark pipeline config, link extraction, rename rewriting, sanitize schema
 lib/db.ts            pg pool + RDS SSL config
