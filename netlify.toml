@@ -4,3 +4,6 @@
 
 [build.environment]
   NODE_VERSION = "22"
+  # Ordinary settings, not secrets. Netlify's scan fails the build if a value such as "require" appears in
+  # any file. DATABASE_URL, WIKI_PASSWORD and WIKI_API_TOKEN are left out of this list so they stay checked.
+  SECRETS_SCAN_OMIT_KEYS = "DATABASE_SSL,DATABASE_POOL_MAX,BLOG_TITLE,BLOG_URL,BLOG_HOME_URL"
