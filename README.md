@@ -1,0 +1,148 @@
+# Wiki
+
+A personal wiki on Next.js 16 + Postgres (your existing RDS). It collects what Claude Code writes, and publishes the pages you choose as a blog.
+
+- **Markdown + `[[wiki links]]`**: `[[Page]]` or `[[Page|label]]`. Links to missing pages show red, and clicking one creates the page. Backlinks show at the bottom of every page.
+- **Full-text search**: Postgres `tsvector` + GIN. Stemmed matching (stitching ≈ stitch), prefix matching while you type, highlighted snippets, and `tag:foo` filters.
+- **⌘K quick switcher**: in-browser MiniSearch (fuzzy) over titles and tags. It can also jump to full search or create a page.
+- **Revisions**: every save is a snapshot. History gives a line + word diff, a rendered view, and one-click restore. Two-tab edits are caught (optimistic locking) instead of silently overwritten.
+- **Page tree + tags**: nest pages under parents (cycles prevented). Deleting a page moves its children up a level.
+- **Renames**: changing a title updates the URL and rewrites `[[links]]` on every page that points to it.
+- **Editor**: CodeMirror 6 with `[[` autocomplete of page titles, live preview, ⌘S to save, and a warning before leaving with unsaved changes.
+- **Auth**: single password with an HMAC-signed cookie, enforced in `proxy.ts` for everything except `/blog`. A production build with no password set stays locked.
+
+## Stack
+
+| Concern | Library |
+|---|---|
+| App | Next.js 16 (App Router, Server Components, `proxy.ts`) |
+| DB | `pg` → RDS Postgres, in its own `wiki` schema |
+| Markdown | `react-markdown`, `remark-gfm`, `remark-wiki-link`, `rehype-sanitize`, `rehype-highlight` |
+| Editor | CodeMirror 6 (`@uiw/react-codemirror`, `@codemirror/lang-markdown`, autocomplete) |
+| Search | Postgres FTS (server) + MiniSearch (⌘K, client) |
+| Diffs | `diff` (jsdiff) |
+| Tests | `node:test` + PGlite (real Postgres in WASM, no server needed) |
+
+The same remark parser renders links **and** extracts them for backlinks, so what you see as a link is exactly what gets tracked.
+
+## Setup
+
+Requires Node 20.9+ (22 recommended). No Python, no native modules.
+
+```bash
+npm install
+cp .env.example .env.local     # set DATABASE_URL, WIKI_PASSWORD, WIKI_API_TOKEN and the BLOG_ values
+npm run db:migrate             # creates the wiki schema + 3 starter pages (safe to re-run)
+npm run dev                    # http://localhost:3000
+```
+
+**RDS notes**
+
+- Everything lives in the `wiki` schema (`wiki.pages`, `wiki.revisions`, `wiki.links`, `wiki.artifacts`, `wiki.posts`). Nothing else in your database is touched. Drop it any time with `DROP SCHEMA wiki CASCADE`.
+- The DB user needs `CREATE` on the database the first time (to create the schema). After that, usage on `wiki` is enough. For a dedicated user:
+  ```sql
+  CREATE USER wiki_app WITH PASSWORD '…';
+  GRANT CREATE ON DATABASE yourdb TO wiki_app;   -- for the first migrate; revoke afterwards if you like
+  ```
+- TLS: set `DATABASE_SSL=verify` and `DATABASE_CA_PATH` to the [RDS CA bundle](https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem) to verify the server certificate. The default `require` encrypts but doesn't verify. Leave `sslmode` out of the URL.
+- `DATABASE_POOL_MAX` (default 5) caps connections, since RDS connection slots are shared with your other projects.
+
+**No RDS handy?** `npm run db:local` starts a local Postgres (PGlite) on port 5433 that persists to `./.pglite`. Point `DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5433/postgres` at it.
+
+## Claude Code artifacts
+
+Requires Node 20.9+ on the machine that runs Claude Code.
+
+```bash
+node cli/wiki-sync.mjs setup              # once per computer; asks for the wiki address and WIKI_API_TOKEN
+cd ~/code/some-repo
+node ~/.claude/wiki-sync/wiki-sync.mjs enable
+node ~/.claude/wiki-sync/wiki-sync.mjs backfill --dry-run   # check the list, then run without --dry-run
+```
+
+`setup` adds two hooks to `~/.claude/settings.json` (your original is kept as `settings.json.before-wiki-sync`) and installs the `/blog-draft` skill. The script itself is copied to `~/.claude/wiki-sync/`, so nothing is added to your repos and you can move or delete this folder afterwards. Run `setup` again after updating the script.
+
+- **Only enabled repos sync.** Everything else is ignored, including plans written while working in those repos.
+- **What syncs:** Markdown, HTML, SVG and Mermaid files written with Claude's file tools, plus plans from `~/.claude/plans`. Files created by shell commands aren't seen by the hook; `backfill` picks them up. Build folders, changelogs and licenses are skipped, and `backfill` respects `.gitignore`.
+- **When:** at the end of each turn. If the wiki is unreachable, files wait and go with the next one (`flush` sends them now).
+- **Your edits win.** If you edit a synced page and Claude later changes the file, your version stays and the page offers the new one.
+- **Deleted pages stay deleted.** Use `push FILE --force` to bring one back.
+- **Secrets:** files that look like they contain keys or passwords are refused, on your machine and again on the server. This catches common formats, not everything.
+- HTML artifacts run in a sandboxed frame with no access to your wiki session.
+- Old plans aren't backfilled, because nothing records which repo they came from. Send the ones you want with `push ~/.claude/plans/x.md --project NAME`.
+
+`WIKI_API_TOKEN` can read pages, add artifacts and add drafts. It can't edit, delete or publish.
+
+## Blog
+
+Posts are copies of wiki content, so editing a private page never changes the public site.
+
+1. **Draft:** choose **Draft post** on any page, or run `/blog-draft [topic]` in Claude Code.
+2. **Review:** edit under **Blog posts**.
+3. **Publish:** refused if the post looks like it contains a secret, or if `BLOG_BLOCKED_TERMS` isn't set. A name on that list has to be removed or confirmed as harmless. The list matches names, not descriptions, so still read the post.
+
+Public pages: `/blog`, `/blog/<slug>` and `/blog/rss.xml`. Everything else needs sign-in.
+
+### Serving it at chaunceyplummer.com/blog
+
+`portfolio/blog.patch` is for the Portfolio-2.0 repo. It adds a Blog link and proxy rules to `public/_redirects` (this assumes the site is hosted on Netlify). Replace `WIKI_HOST` first:
+
+```bash
+sed 's/WIKI_HOST/wiki.example.com/' /path/to/wiki/portfolio/blog.patch | git apply
+```
+
+## Scripts
+
+| | |
+|---|---|
+| `npm run dev` | Dev server |
+| `npm test` | Data-layer + markdown tests on PGlite (24 tests) |
+| `npm run typecheck` | TypeScript |
+| `npm run build && npm start` | Production build (`output: "standalone"`). `npm start` reads env vars from the environment, not from `.env.local` |
+| `npm run db:migrate` | Apply `db/schema.sql` (idempotent) and seed if empty |
+
+## Deploying
+
+### Netlify + Neon
+
+1. Create a Neon project in the AWS region closest to your Netlify functions. Copy the **pooled** connection string (its host contains `-pooler`) and make it end in `?sslmode=verify-full`.
+2. Put that in `.env.local` as `DATABASE_URL` and run `npm run db:migrate` once from your machine. Run it again whenever `db/schema.sql` changes.
+3. Push this folder to a **private** GitHub repo and import it in Netlify. `netlify.toml` has the build settings.
+4. In Netlify, set the variables from `.env.example`. Set `DATABASE_POOL_MAX=1`, because each function instance opens its own pool. Leave out `DATABASE_SSL`.
+5. Run `node cli/wiki-sync.mjs setup` with the Netlify address. The hook talks to the wiki, not the database, so changing databases later doesn't affect it.
+
+### Containers
+
+The `Dockerfile` builds a standalone image (`node server.js`, port 3000) for **ECS/Fargate** or **App Runner**. Run `npm run db:migrate` once per deploy (as a one-off task or a CI step) with the same `DATABASE_URL`. If the app runs in the same VPC as RDS, keep the database private.
+
+For **Vercel or Amplify**, remove `output: "standalone"` from `next.config.ts`.
+
+## Layout
+
+```
+app/(wiki)/          pages: wiki/[slug] (view/edit/history), new, search, tags, wanted, recent
+app/api/             pages CRUD, restore, search, login/logout (JSON, also usable by scripts/agents)
+app/login/           sign-in page
+components/          Markdown, Editor (CodeMirror), CommandPalette (MiniSearch), Sidebar, Diff
+lib/wiki.ts          all domain logic + SQL (one class, DB-agnostic via a tiny Db interface)
+lib/artifacts.ts     storing Claude Code files and keeping their pages in sync
+lib/posts.ts         blog drafts, publish checks
+app/blog/            the public blog
+cli/                 wiki-sync: hooks, backfill, drafts
+claude/skills/       the /blog-draft skill
+lib/markdown.ts      remark pipeline config, link extraction, rename rewriting, sanitize schema
+lib/db.ts            pg pool + RDS SSL config
+db/schema.sql        the wiki schema (tables, indexes, search trigger)
+proxy.ts             auth gate
+test/                node:test suites running on PGlite
+```
+
+## Keyboard
+
+`⌘K`/`Ctrl K` or `/` opens the quick switcher · `E` edits the current page · `⌘S` saves in the editor.
+
+## Ideas for next
+
+- **Semantic search**: your RDS already has pgvector. Add an `embedding vector(1024)` column, embed on save with Voyage, and blend the vector score with `ts_rank`.
+- Image uploads to S3, Markdown export to a git repo, and a daily `pg_dump` of the `wiki` schema.
+# wiki
