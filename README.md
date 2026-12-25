@@ -16,7 +16,7 @@ A personal wiki on Next.js 16 + Postgres (your existing RDS). It collects what C
 | Concern | Library |
 |---|---|
 | App | Next.js 16 (App Router, Server Components, `proxy.ts`) |
-| DB | `pg` → RDS Postgres, in its own `wiki` schema |
+| DB | `pg` → Postgres (Neon or RDS), tables in the `public` schema |
 | Markdown | `react-markdown`, `remark-gfm`, `remark-wiki-link`, `rehype-sanitize`, `rehype-highlight` |
 | Editor | CodeMirror 6 (`@uiw/react-codemirror`, `@codemirror/lang-markdown`, autocomplete) |
 | Search | Postgres FTS (server) + MiniSearch (⌘K, client) |
@@ -32,18 +32,14 @@ Requires Node 20.9+ (22 recommended). No Python, no native modules.
 ```bash
 npm install
 cp .env.example .env.local     # set DATABASE_URL, WIKI_PASSWORD, WIKI_API_TOKEN and the BLOG_ values
-npm run db:migrate             # creates the wiki schema + 3 starter pages (safe to re-run)
+npm run db:migrate             # creates the wiki tables + 3 starter pages (safe to re-run)
 npm run dev                    # http://localhost:3000
 ```
 
 **RDS notes**
 
-- Everything lives in the `wiki` schema (`wiki.pages`, `wiki.revisions`, `wiki.links`, `wiki.artifacts`, `wiki.posts`). Nothing else in your database is touched. Drop it any time with `DROP SCHEMA wiki CASCADE`.
-- The DB user needs `CREATE` on the database the first time (to create the schema). After that, usage on `wiki` is enough. For a dedicated user:
-  ```sql
-  CREATE USER wiki_app WITH PASSWORD '…';
-  GRANT CREATE ON DATABASE yourdb TO wiki_app;   -- for the first migrate; revoke afterwards if you like
-  ```
+- The tables are `pages`, `revisions`, `links`, `artifacts` and `posts`, in the `public` schema. Use a database of its own, because those names are easy to clash with. `db:migrate` stops without changing anything if other tables already use them.
+- The DB user needs `CREATE` on the `public` schema to run the migration, and should own the tables.
 - TLS: set `DATABASE_SSL=verify` and `DATABASE_CA_PATH` to the [RDS CA bundle](https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem) to verify the server certificate. The default `require` encrypts but doesn't verify. Leave `sslmode` out of the URL.
 - `DATABASE_POOL_MAX` (default 5) caps connections, since RDS connection slots are shared with your other projects.
 
@@ -132,7 +128,7 @@ cli/                 wiki-sync: hooks, backfill, drafts
 claude/skills/       the /blog-draft skill
 lib/markdown.ts      remark pipeline config, link extraction, rename rewriting, sanitize schema
 lib/db.ts            pg pool + RDS SSL config
-db/schema.sql        the wiki schema (tables, indexes, search trigger)
+db/schema.sql        the wiki tables (tables, indexes, search trigger)
 proxy.ts             auth gate
 test/                node:test suites running on PGlite
 ```
@@ -144,5 +140,4 @@ test/                node:test suites running on PGlite
 ## Ideas for next
 
 - **Semantic search**: your RDS already has pgvector. Add an `embedding vector(1024)` column, embed on save with Voyage, and blend the vector score with `ts_rank`.
-- Image uploads to S3, Markdown export to a git repo, and a daily `pg_dump` of the `wiki` schema.
-# wiki
+- Image uploads to S3, Markdown export to a git repo, and a daily `pg_dump` of the database.

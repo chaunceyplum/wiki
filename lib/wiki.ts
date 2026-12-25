@@ -46,7 +46,7 @@ interface PageRow {
 
 export type Page = Awaited<ReturnType<Wiki["getPage"]>>;
 
-const SELECT_PAGE = `SELECT id, slug, title, body, tags, parent_id, created_at, updated_at FROM wiki.pages`;
+const SELECT_PAGE = `SELECT id, slug, title, body, tags, parent_id, created_at, updated_at FROM public.pages`;
 
 export class Wiki {
   constructor(private db: Db) {}
@@ -56,7 +56,7 @@ export class Wiki {
   async listPages(): Promise<PageSummary[]> {
     return this.db.query(
       `SELECT p.id, p.slug, p.title, p.tags, p.parent_id, q.slug AS parent_slug, p.updated_at
-       FROM wiki.pages p LEFT JOIN wiki.pages q ON q.id = p.parent_id
+       FROM public.pages p LEFT JOIN public.pages q ON q.id = p.parent_id
        ORDER BY lower(p.title)`,
     );
   }
@@ -73,21 +73,21 @@ export class Wiki {
   async getPage(slug: string) {
     const page = await this.row(slug, this.db);
     const [parent] = page.parent_id
-      ? await this.db.query<{ slug: string; title: string }>(`SELECT slug, title FROM wiki.pages WHERE id = $1`, [
+      ? await this.db.query<{ slug: string; title: string }>(`SELECT slug, title FROM public.pages WHERE id = $1`, [
           page.parent_id,
         ])
       : [];
     const children = await this.db.query<{ slug: string; title: string }>(
-      `SELECT slug, title FROM wiki.pages WHERE parent_id = $1 ORDER BY lower(title)`,
+      `SELECT slug, title FROM public.pages WHERE parent_id = $1 ORDER BY lower(title)`,
       [page.id],
     );
     const backlinks = await this.db.query<{ slug: string; title: string }>(
-      `SELECT p.slug, p.title FROM wiki.links l JOIN wiki.pages p ON p.id = l.from_id
+      `SELECT p.slug, p.title FROM public.links l JOIN public.pages p ON p.id = l.from_id
        WHERE l.to_slug = $1 AND p.id <> $2 ORDER BY lower(p.title)`,
       [page.slug, page.id],
     );
     const [rev] = await this.db.query<{ id: number | null; count: number }>(
-      `SELECT max(id) AS id, count(*)::int AS count FROM wiki.revisions WHERE page_id = $1`,
+      `SELECT max(id) AS id, count(*)::int AS count FROM public.revisions WHERE page_id = $1`,
       [page.id],
     );
     return {
@@ -101,14 +101,14 @@ export class Wiki {
   }
 
   async allSlugs(): Promise<string[]> {
-    return (await this.db.query<{ slug: string }>(`SELECT slug FROM wiki.pages`)).map((r) => r.slug);
+    return (await this.db.query<{ slug: string }>(`SELECT slug FROM public.pages`)).map((r) => r.slug);
   }
 
   async listRevisions(slug: string) {
     const page = await this.row(slug, this.db);
     return this.db.query<{ id: number; title: string; message: string; created_at: Date; size: number }>(
       `SELECT id, title, message, created_at, length(body) AS size
-       FROM wiki.revisions WHERE page_id = $1 ORDER BY id DESC`,
+       FROM public.revisions WHERE page_id = $1 ORDER BY id DESC`,
       [page.id],
     );
   }
@@ -116,17 +116,17 @@ export class Wiki {
   /** A revision plus the one before it, so the UI can show a diff. */
   async getRevision(slug: string, id: number) {
     const page = await this.row(slug, this.db);
-    const [revision] = await this.db.query(`SELECT * FROM wiki.revisions WHERE id = $1 AND page_id = $2`, [
+    const [revision] = await this.db.query(`SELECT * FROM public.revisions WHERE id = $1 AND page_id = $2`, [
       id,
       page.id,
     ]);
     if (!revision) throw new WikiError(404, "Revision not found");
     const [previous] = await this.db.query(
-      `SELECT * FROM wiki.revisions WHERE page_id = $1 AND id < $2 ORDER BY id DESC LIMIT 1`,
+      `SELECT * FROM public.revisions WHERE page_id = $1 AND id < $2 ORDER BY id DESC LIMIT 1`,
       [page.id, id],
     );
     const [latest] = await this.db.query<{ id: number }>(
-      `SELECT max(id) AS id FROM wiki.revisions WHERE page_id = $1`,
+      `SELECT max(id) AS id FROM public.revisions WHERE page_id = $1`,
       [page.id],
     );
     return {
@@ -152,7 +152,7 @@ export class Wiki {
     if (!tsq) {
       return this.db.query<SearchHit>(
         `SELECT slug, title, left(body, 200) AS snippet, updated_at
-         FROM wiki.pages WHERE tags @> $1 ORDER BY updated_at DESC LIMIT $2`,
+         FROM public.pages WHERE tags @> $1 ORDER BY updated_at DESC LIMIT $2`,
         [tags, limit],
       );
     }
@@ -164,7 +164,7 @@ export class Wiki {
               CASE WHEN ts_headline('english', p.body, q.en, hl.opts) LIKE '%<<<%'
                    THEN ts_headline('english', p.body, q.en, hl.opts)
                    ELSE ts_headline('simple', p.body, q.raw, hl.opts) END AS snippet
-       FROM wiki.pages p, hl, (SELECT en, raw, en || raw AS query FROM q) q
+       FROM public.pages p, hl, (SELECT en, raw, en || raw AS query FROM q) q
        WHERE p.search_vector @@ q.query AND ($2::text[] = '{}' OR p.tags @> $2)
        ORDER BY ts_rank_cd(p.search_vector, q.query) DESC, p.updated_at DESC
        LIMIT $3`,
@@ -174,13 +174,13 @@ export class Wiki {
 
   async tagCounts() {
     return this.db.query<{ tag: string; count: number }>(
-      `SELECT tag, count(*)::int AS count FROM wiki.pages, unnest(tags) AS tag GROUP BY tag ORDER BY tag`,
+      `SELECT tag, count(*)::int AS count FROM public.pages, unnest(tags) AS tag GROUP BY tag ORDER BY tag`,
     );
   }
 
   async pagesByTag(tag: string) {
     return this.db.query<{ slug: string; title: string; updated_at: Date }>(
-      `SELECT slug, title, updated_at FROM wiki.pages WHERE $1 = ANY(tags) ORDER BY lower(title)`,
+      `SELECT slug, title, updated_at FROM public.pages WHERE $1 = ANY(tags) ORDER BY lower(title)`,
       [slugify(tag)],
     );
   }
@@ -189,8 +189,8 @@ export class Wiki {
   async wantedPages() {
     const rows = await this.db.query<{ slug: string; from_slug: string; from_title: string }>(
       `SELECT l.to_slug AS slug, p.slug AS from_slug, p.title AS from_title
-       FROM wiki.links l JOIN wiki.pages p ON p.id = l.from_id
-       WHERE NOT EXISTS (SELECT 1 FROM wiki.pages x WHERE x.slug = l.to_slug)
+       FROM public.links l JOIN public.pages p ON p.id = l.from_id
+       WHERE NOT EXISTS (SELECT 1 FROM public.pages x WHERE x.slug = l.to_slug)
        ORDER BY l.to_slug, lower(p.title)`,
     );
     const map = new Map<string, { slug: string; from: { slug: string; title: string }[] }>();
@@ -204,7 +204,7 @@ export class Wiki {
   async recentChanges(limit = 15) {
     return this.db.query<{ id: number; message: string; created_at: Date; slug: string; title: string }>(
       `SELECT r.id, r.message, r.created_at, p.slug, p.title
-       FROM wiki.revisions r JOIN wiki.pages p ON p.id = r.page_id
+       FROM public.revisions r JOIN public.pages p ON p.id = r.page_id
        ORDER BY r.id DESC LIMIT $1`,
       [limit],
     );
@@ -226,7 +226,7 @@ export class Wiki {
       const body = input.body ?? "";
       const tags = normalizeTags(input.tags);
       const [{ id }] = await db.query<{ id: number }>(
-        `INSERT INTO wiki.pages (slug, title, body, tags, parent_id) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+        `INSERT INTO public.pages (slug, title, body, tags, parent_id) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
         [slug, title, body, tags, parentId],
       );
       await this.writeLinks(id, body, db);
@@ -241,7 +241,7 @@ export class Wiki {
       const [page] = await db.query<PageRow>(`${SELECT_PAGE} WHERE slug = $1 FOR UPDATE`, [slug]);
       if (!page) throw new WikiError(404, "Page not found", { slug });
 
-      const [latest] = await db.query<{ id: number }>(`SELECT max(id) AS id FROM wiki.revisions WHERE page_id = $1`, [
+      const [latest] = await db.query<{ id: number }>(`SELECT max(id) AS id FROM public.revisions WHERE page_id = $1`, [
         page.id,
       ]);
       if (input.baseRevisionId != null && latest?.id != null && input.baseRevisionId !== latest.id) {
@@ -274,7 +274,7 @@ export class Wiki {
       const ownBody = renamed ? rewriteLinks(body, page.slug, title) : body;
 
       await db.query(
-        `UPDATE wiki.pages SET slug = $1, title = $2, body = $3, tags = $4, parent_id = $5, updated_at = now()
+        `UPDATE public.pages SET slug = $1, title = $2, body = $3, tags = $4, parent_id = $5, updated_at = now()
          WHERE id = $6`,
         [newSlug, title, ownBody, tags, parentId, page.id],
       );
@@ -307,8 +307,8 @@ export class Wiki {
     await this.db.tx(async (db) => {
       const page = await this.row(slug, db);
       // Children move up a level instead of jumping to the top of the tree.
-      await db.query(`UPDATE wiki.pages SET parent_id = $1 WHERE parent_id = $2`, [page.parent_id, page.id]);
-      await db.query(`DELETE FROM wiki.pages WHERE id = $1`, [page.id]);
+      await db.query(`UPDATE public.pages SET parent_id = $1 WHERE parent_id = $2`, [page.parent_id, page.id]);
+      await db.query(`DELETE FROM public.pages WHERE id = $1`, [page.id]);
     });
   }
 
@@ -333,9 +333,9 @@ export class Wiki {
       // Is the proposed parent this page, or one of its descendants?
       const [cycle] = await db.query(
         `WITH RECURSIVE up AS (
-           SELECT id, parent_id FROM wiki.pages WHERE id = $1
+           SELECT id, parent_id FROM public.pages WHERE id = $1
            UNION ALL
-           SELECT p.id, p.parent_id FROM wiki.pages p JOIN up ON p.id = up.parent_id
+           SELECT p.id, p.parent_id FROM public.pages p JOIN up ON p.id = up.parent_id
          ) SELECT 1 FROM up WHERE id = $2 LIMIT 1`,
         [parent.id, selfId],
       );
@@ -345,18 +345,18 @@ export class Wiki {
   }
 
   private async writeLinks(pageId: number, body: string, db: Db) {
-    await db.query(`DELETE FROM wiki.links WHERE from_id = $1`, [pageId]);
+    await db.query(`DELETE FROM public.links WHERE from_id = $1`, [pageId]);
     const slugs = extractLinks(body).map((l) => l.slug);
     if (slugs.length) {
       await db.query(
-        `INSERT INTO wiki.links (from_id, to_slug) SELECT $1, unnest($2::text[]) ON CONFLICT DO NOTHING`,
+        `INSERT INTO public.links (from_id, to_slug) SELECT $1, unnest($2::text[]) ON CONFLICT DO NOTHING`,
         [pageId, slugs],
       );
     }
   }
 
   private async addRevision(pageId: number, title: string, body: string, tags: string[], message: string, db: Db) {
-    await db.query(`INSERT INTO wiki.revisions (page_id, title, body, tags, message) VALUES ($1, $2, $3, $4, $5)`, [
+    await db.query(`INSERT INTO public.revisions (page_id, title, body, tags, message) VALUES ($1, $2, $3, $4, $5)`, [
       pageId,
       title,
       body,
@@ -368,14 +368,14 @@ export class Wiki {
   private async rewriteInboundLinks(oldSlug: string, newTitle: string, selfId: number, db: Db) {
     const sources = await db.query<PageRow>(
       `SELECT p.id, p.slug, p.title, p.body, p.tags, p.parent_id, p.created_at, p.updated_at
-       FROM wiki.links l JOIN wiki.pages p ON p.id = l.from_id
+       FROM public.links l JOIN public.pages p ON p.id = l.from_id
        WHERE l.to_slug = $1 AND p.id <> $2 FOR UPDATE OF p`,
       [oldSlug, selfId],
     );
     for (const src of sources) {
       const body = rewriteLinks(src.body, oldSlug, newTitle);
       if (body === src.body) continue;
-      await db.query(`UPDATE wiki.pages SET body = $1, updated_at = now() WHERE id = $2`, [body, src.id]);
+      await db.query(`UPDATE public.pages SET body = $1, updated_at = now() WHERE id = $2`, [body, src.id]);
       await this.writeLinks(src.id, body, db);
       await this.addRevision(src.id, src.title, body, src.tags, `Updated links after rename to "${newTitle}"`, db);
     }

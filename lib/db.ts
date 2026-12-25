@@ -31,10 +31,13 @@ function sslConfig(url: string): PoolConfig["ssl"] {
  * node-postgres lets ssl/sslmode/sslrootcert/... in the URL override the `ssl` option we pass,
  * e.g. `?ssl=true` forces full verification and fails against RDS with
  * "self-signed certificate in certificate chain". Strip them so DATABASE_SSL is the only knob.
+ * Exception: an explicit sslmode=verify-full (e.g. Neon, whose certificate is publicly trusted) is kept,
+ * because stripping it would quietly turn certificate checking off.
  */
 function stripSslParams(url: string): string {
   try {
     const u = new URL(url);
+    if (u.searchParams.get("sslmode") === "verify-full") return url;
     for (const key of [...u.searchParams.keys()]) {
       if (/^ssl/i.test(key)) u.searchParams.delete(key);
     }

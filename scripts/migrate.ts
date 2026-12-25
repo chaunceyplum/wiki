@@ -1,5 +1,5 @@
 // Usage: npm run db:migrate   (reads DATABASE_URL from .env.local / env)
-// Creates/updates the `wiki` schema and seeds starter pages if the wiki is empty.
+// Creates/updates the wiki tables and seeds starter pages if the wiki is empty.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getPool, pgDb } from "../lib/db";
@@ -8,12 +8,23 @@ import { seedIfEmpty } from "./seed";
 
 const pool = getPool();
 try {
+  // CREATE TABLE IF NOT EXISTS would silently accept another project's table with the same name, so check first.
+  const { rows: foreign } = await pool.query(`
+    SELECT t.name FROM (VALUES
+      ('pages', 'search_vector'), ('revisions', 'page_id'), ('links', 'to_slug'),
+      ('artifacts', 'content_hash'), ('posts', 'source_slugs')) AS t(name, col)
+    WHERE to_regclass('public.' || t.name) IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM information_schema.columns c
+        WHERE c.table_schema = 'public' AND c.table_name = t.name AND c.column_name = t.col)`);
+  if (foreign.length) {
+    throw new Error(`This database already has other tables named: ${foreign.map((r) => r.name).join(", ")}. Use a separate database.`);
+  }
   await pool.query(readFileSync(join(import.meta.dirname, "../db/schema.sql"), "utf8"));
   // Re-run the search trigger so existing rows pick up any change to the search vector definition.
-  await pool.query("UPDATE wiki.pages SET title = title");
+  await pool.query("UPDATE public.pages SET title = title");
   const seeded = await seedIfEmpty(new Wiki(pgDb(pool)));
-  const [{ count }] = (await pool.query("SELECT count(*)::int AS count FROM wiki.pages")).rows;
-  console.log(`✓ wiki schema ready — ${count} pages${seeded ? " (seeded starter pages)" : ""}`);
+  const [{ count }] = (await pool.query("SELECT count(*)::int AS count FROM public.pages")).rows;
+  console.log(`✓ wiki tables ready — ${count} pages${seeded ? " (seeded starter pages)" : ""}`);
 } catch (err) {
   console.error("Migration failed:", err);
   process.exitCode = 1;

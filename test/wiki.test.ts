@@ -45,7 +45,7 @@ test("full-text search with stemming, prefix and tag filter", async () => {
   assert.equal((await wiki.search("identi"))[0].slug, "identity-resolution"); // prefix
   assert.equal((await wiki.search("tag:zeta")).length, 1);
   assert.equal((await wiki.search("stitching tag:adobe")).length, 0);
-  assert.deepEqual(await wiki.search("'); drop table wiki.pages; --"), []);
+  assert.deepEqual(await wiki.search("'); drop table public.pages; --"), []);
   assert.ok((await wiki.listPages()).length >= 3);
 });
 

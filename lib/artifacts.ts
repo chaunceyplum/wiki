@@ -111,7 +111,7 @@ export function bodyOf(format: string, content: string, title: string): string {
   return text ? `\`\`\`text\n${text}\n\`\`\`\n` : "";
 }
 
-const SELECT = `SELECT a.*, p.slug, p.title FROM wiki.artifacts a LEFT JOIN wiki.pages p ON p.id = a.page_id`;
+const SELECT = `SELECT a.*, p.slug, p.title FROM public.artifacts a LEFT JOIN public.pages p ON p.id = a.page_id`;
 
 export class Artifacts {
   constructor(private db: Db) {}
@@ -119,7 +119,7 @@ export class Artifacts {
   async list(filter: { project?: string; kind?: string } = {}, limit = 500): Promise<ArtifactSummary[]> {
     return this.db.query(
       `SELECT a.id, a.project, a.path, a.kind, a.format, a.origin_url, a.pending, a.updated_at, p.slug, p.title
-       FROM wiki.artifacts a JOIN wiki.pages p ON p.id = a.page_id
+       FROM public.artifacts a JOIN public.pages p ON p.id = a.page_id
        WHERE ($1::text IS NULL OR a.project = $1) AND ($2::text IS NULL OR a.kind = $2)
        ORDER BY a.updated_at DESC, a.id DESC LIMIT $3`,
       [filter.project ?? null, filter.kind ?? null, limit],
@@ -129,7 +129,7 @@ export class Artifacts {
   async facets() {
     const count = (col: "project" | "kind") =>
       this.db.query<{ name: string; count: number }>(
-        `SELECT ${col} AS name, count(*)::int AS count FROM wiki.artifacts WHERE page_id IS NOT NULL GROUP BY 1 ORDER BY 1`,
+        `SELECT ${col} AS name, count(*)::int AS count FROM public.artifacts WHERE page_id IS NOT NULL GROUP BY 1 ORDER BY 1`,
       );
     return { projects: await count("project"), kinds: await count("kind") };
   }
@@ -137,7 +137,7 @@ export class Artifacts {
   async forPage(pageId: number): Promise<ArtifactSummary | null> {
     const [row] = await this.db.query<ArtifactSummary>(
       `SELECT a.id, a.project, a.path, a.kind, a.format, a.origin_url, a.pending, a.updated_at, p.slug, p.title
-       FROM wiki.artifacts a JOIN wiki.pages p ON p.id = a.page_id WHERE a.page_id = $1`,
+       FROM public.artifacts a JOIN public.pages p ON p.id = a.page_id WHERE a.page_id = $1`,
       [pageId],
     );
     return row ?? null;
@@ -145,7 +145,7 @@ export class Artifacts {
 
   async raw(id: number) {
     const [row] = await this.db.query<{ format: string; content: string }>(
-      `SELECT format, content FROM wiki.artifacts WHERE id = $1`,
+      `SELECT format, content FROM public.artifacts WHERE id = $1`,
       [id],
     );
     if (!row) throw new WikiError(404, "Artifact not found");
@@ -171,7 +171,7 @@ export class Artifacts {
 
     return this.db.tx(async (db) => {
       // Syncs are rare and quick. One at a time keeps page titles and parents free of races.
-      await db.query(`SELECT pg_advisory_xact_lock(hashtext('wiki.artifacts'))`);
+      await db.query(`SELECT pg_advisory_xact_lock(hashtext('public.artifacts'))`);
       const wiki = new Wiki(db);
       const [row] = await db.query<ArtifactRow>(`${SELECT} WHERE a.project = $1 AND a.path = $2`, [project, path]);
 
@@ -179,19 +179,19 @@ export class Artifacts {
         if (row.page_id == null && !input.force) return { status: "deleted" as const, slug: null };
         if (row.page_id != null && row.content_hash === hash && !input.force) {
           if (url && url !== row.origin_url)
-            await db.query(`UPDATE wiki.artifacts SET origin_url = $1 WHERE id = $2`, [url, row.id]);
+            await db.query(`UPDATE public.artifacts SET origin_url = $1 WHERE id = $2`, [url, row.id]);
           return { status: "unchanged" as const, slug: row.slug };
         }
       }
 
       const [artifact] = await db.query<{ id: number }>(
-        `INSERT INTO wiki.artifacts (project, path, kind, format, content, content_hash, origin_url, session_id)
+        `INSERT INTO public.artifacts (project, path, kind, format, content, content_hash, origin_url, session_id)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          ON CONFLICT (project, path) DO UPDATE SET
            kind = EXCLUDED.kind, format = EXCLUDED.format, content = EXCLUDED.content,
            content_hash = EXCLUDED.content_hash, updated_at = now(),
-           origin_url = coalesce(EXCLUDED.origin_url, wiki.artifacts.origin_url),
-           session_id = coalesce(EXCLUDED.session_id, wiki.artifacts.session_id)
+           origin_url = coalesce(EXCLUDED.origin_url, public.artifacts.origin_url),
+           session_id = coalesce(EXCLUDED.session_id, public.artifacts.session_id)
          RETURNING id`,
         [project, path, kind, format, content, hash, url, input.sessionId ?? null],
       );
@@ -199,7 +199,7 @@ export class Artifacts {
       if (row?.page_id != null) {
         const page = await wiki.getPage(row.slug!);
         if (page.revisionId !== row.synced_revision_id && !input.force) {
-          await db.query(`UPDATE wiki.artifacts SET pending = true WHERE id = $1`, [artifact.id]);
+          await db.query(`UPDATE public.artifacts SET pending = true WHERE id = $1`, [artifact.id]);
           return { status: "held" as const, slug: page.slug };
         }
         await this.writePage(db, artifact.id, page.slug, format, content, page.title);
@@ -216,7 +216,7 @@ export class Artifacts {
         message: `Synced from ${project}/${path}`,
       });
       await db.query(
-        `UPDATE wiki.artifacts SET page_id = $1, synced_revision_id = $2, pending = false WHERE id = $3`,
+        `UPDATE public.artifacts SET page_id = $1, synced_revision_id = $2, pending = false WHERE id = $3`,
         [page.id, page.revisionId, artifact.id],
       );
       return { status: "created" as const, slug: page.slug };
@@ -238,7 +238,7 @@ export class Artifacts {
       body: bodyOf(format, content, title),
       message: "Synced from Claude Code",
     });
-    await db.query(`UPDATE wiki.artifacts SET synced_revision_id = $1, pending = false WHERE id = $2`, [
+    await db.query(`UPDATE public.artifacts SET synced_revision_id = $1, pending = false WHERE id = $2`, [
       page.revisionId,
       id,
     ]);

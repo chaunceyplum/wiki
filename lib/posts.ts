@@ -56,21 +56,21 @@ export class Posts {
   constructor(private db: Db) {}
 
   list(): Promise<Post[]> {
-    return this.db.query(`SELECT * FROM wiki.posts ORDER BY (status = 'draft') DESC, coalesce(published_at, updated_at) DESC`);
+    return this.db.query(`SELECT * FROM public.posts ORDER BY (status = 'draft') DESC, coalesce(published_at, updated_at) DESC`);
   }
 
   async get(id: number): Promise<Post> {
-    const [p] = Number.isSafeInteger(id) ? await this.db.query<Post>(`SELECT * FROM wiki.posts WHERE id = $1`, [id]) : [];
+    const [p] = Number.isSafeInteger(id) ? await this.db.query<Post>(`SELECT * FROM public.posts WHERE id = $1`, [id]) : [];
     if (!p) throw new WikiError(404, "Post not found");
     return p;
   }
 
   published(): Promise<Post[]> {
-    return this.db.query(`SELECT * FROM wiki.posts WHERE status = 'published' ORDER BY published_at DESC`);
+    return this.db.query(`SELECT * FROM public.posts WHERE status = 'published' ORDER BY published_at DESC`);
   }
 
   async publishedBySlug(slug: string): Promise<Post | null> {
-    const [p] = await this.db.query<Post>(`SELECT * FROM wiki.posts WHERE slug = $1 AND status = 'published'`, [slug]);
+    const [p] = await this.db.query<Post>(`SELECT * FROM public.posts WHERE slug = $1 AND status = 'published'`, [slug]);
     return p ?? null;
   }
 
@@ -79,7 +79,7 @@ export class Posts {
     const title = String(input.title ?? "").trim();
     if (!slugify(title)) throw new WikiError(400, "Title is required");
     const [p] = await this.db.query<Post>(
-      `INSERT INTO wiki.posts (slug, title, summary, body, tags, source_slugs) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+      `INSERT INTO public.posts (slug, title, summary, body, tags, source_slugs) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
       [
         await this.freeSlug(title, null),
         title,
@@ -119,7 +119,7 @@ export class Posts {
     if (p.status === "published") this.assertPublishable(next, confirmedTerms);
     // The status condition stops a save that began on a draft from landing, unchecked, on a post published meanwhile.
     const [saved] = await this.db.query<Post>(
-      `UPDATE wiki.posts SET title = $1, summary = $2, body = $3, tags = $4, slug = $5, updated_at = now()
+      `UPDATE public.posts SET title = $1, summary = $2, body = $3, tags = $4, slug = $5, updated_at = now()
        WHERE id = $6 AND status = $7 RETURNING *`,
       [next.title, next.summary, next.body, next.tags, next.slug, id, p.status],
     );
@@ -129,11 +129,11 @@ export class Posts {
 
   async publish(id: number, confirmedTerms: string[] = []): Promise<Post> {
     return this.db.tx(async (db) => {
-      const [p] = await db.query<Post>(`SELECT * FROM wiki.posts WHERE id = $1 FOR UPDATE`, [id]);
+      const [p] = await db.query<Post>(`SELECT * FROM public.posts WHERE id = $1 FOR UPDATE`, [id]);
       if (!p) throw new WikiError(404, "Post not found");
       this.assertPublishable(p, confirmedTerms);
       const [saved] = await db.query<Post>(
-        `UPDATE wiki.posts SET status = 'published', published_at = coalesce(published_at, now()), updated_at = now()
+        `UPDATE public.posts SET status = 'published', published_at = coalesce(published_at, now()), updated_at = now()
          WHERE id = $1 RETURNING *`,
         [id],
       );
@@ -143,14 +143,14 @@ export class Posts {
 
   async unpublish(id: number): Promise<Post> {
     await this.get(id);
-    const [p] = await this.db.query<Post>(`UPDATE wiki.posts SET status = 'draft', updated_at = now() WHERE id = $1 RETURNING *`, [id]);
+    const [p] = await this.db.query<Post>(`UPDATE public.posts SET status = 'draft', updated_at = now() WHERE id = $1 RETURNING *`, [id]);
     return p;
   }
 
   async delete(id: number) {
     const p = await this.get(id);
     if (p.status === "published") throw new WikiError(400, "Unpublish the post before deleting it");
-    await this.db.query(`DELETE FROM wiki.posts WHERE id = $1`, [id]);
+    await this.db.query(`DELETE FROM public.posts WHERE id = $1`, [id]);
   }
 
   private assertPublishable(p: Post, confirmed: string[]) {
@@ -164,7 +164,7 @@ export class Posts {
     const base = slugify(title);
     for (let n = 1; ; n++) {
       const slug = n === 1 ? base : `${base}-${n}`;
-      const [hit] = await this.db.query<{ id: number }>(`SELECT id FROM wiki.posts WHERE slug = $1`, [slug]);
+      const [hit] = await this.db.query<{ id: number }>(`SELECT id FROM public.posts WHERE slug = $1`, [slug]);
       if (!hit || hit.id === selfId) return slug;
     }
   }
