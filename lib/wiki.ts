@@ -143,27 +143,15 @@ export class Wiki {
    * words follow, marked `partial`, so a question asked in full still finds something.
    */
   async search(query: string, limit = 30, opts: { project?: string } = {}): Promise<SearchHit[]> {
-    const tags: string[] = [];
-    let project = slugify(opts.project ?? "") || null;
-    const text = query
-      .replace(/\b(tag|project):(\S+)/gi, (_, key: string, value: string) => {
-        if (key.toLowerCase() === "tag") tags.push(slugify(value));
-        else project = slugify(value) || project;
-        return " ";
-      })
-      .trim();
+    const { text, tags, project } = parseQuery(query, opts.project);
     const tsq = toTsQuery(text);
     if (!tsq && !tags.length && !project) return [];
 
-    // A project is the page its content is filed under, so this covers everything nested below that page.
-    const section = `section AS (
-      SELECT id FROM public.pages WHERE slug = $1::text
-      UNION SELECT c.id FROM public.pages c JOIN section s ON c.parent_id = s.id)`;
     const filter = `($1::text IS NULL OR p.id IN (SELECT id FROM section)) AND ($2::text[] = '{}' OR p.tags @> $2)`;
 
     if (!tsq) {
       return this.db.query<SearchHit>(
-        `WITH RECURSIVE ${section}
+        `WITH RECURSIVE ${SECTION_CTE}
          SELECT p.slug, p.title, left(p.body, 200) AS snippet, p.updated_at, false AS partial
          FROM public.pages p WHERE ${filter} ORDER BY p.updated_at DESC LIMIT $3`,
         [project, tags, limit],
@@ -171,7 +159,7 @@ export class Wiki {
     }
     const headline = `'StartSel=<<<, StopSel=>>>, MaxWords=35, MinWords=12, MaxFragments=2, FragmentDelimiter=" … "'`;
     const hits = await this.db.query<SearchHit>(
-      `WITH RECURSIVE ${section},
+      `WITH RECURSIVE ${SECTION_CTE},
             q AS (SELECT to_tsquery('english', $4) AS en, to_tsquery('simple', $4) AS raw),
             hl AS (SELECT ${headline} AS opts)
        SELECT p.slug, p.title, p.updated_at, false AS partial,
@@ -190,7 +178,7 @@ export class Wiki {
 
     // The English dictionary drops words like "how" and "the", so they don't count as matches.
     const partial = await this.db.query<SearchHit>(
-      `WITH RECURSIVE ${section},
+      `WITH RECURSIVE ${SECTION_CTE},
             t AS (SELECT DISTINCT to_tsquery('english', term) AS q FROM unnest($4::text[]) AS term
                   WHERE numnode(to_tsquery('english', term)) > 0),
             q AS (SELECT to_tsquery('english', array_to_string($4::text[], ' | ')) AS any_term),
@@ -208,7 +196,7 @@ export class Wiki {
 
   /** The part of each page that best matches a search, for a reader who would rather not open the whole page. */
   async matchingSections(query: string, slugs: string[]): Promise<Map<string, Section>> {
-    const text = query.replace(/\b(tag|project):\S+/gi, " ");
+    const { text } = parseQuery(query);
     const rows = await this.db.query<{ slug: string; body: string }>(`SELECT slug, body FROM public.pages WHERE slug = ANY($1)`, [slugs]);
     const out = new Map<string, Section>();
     for (const { slug, body } of rows) {
@@ -442,7 +430,28 @@ export interface SearchHit {
   updated_at: Date;
   /** Matches some of the words, not all of them. */
   partial: boolean;
+  /** Found by meaning only: none of the usual keyword matching applied. */
+  related?: boolean;
 }
+
+/** Split `tag:foo project:bar some words` into its filters and the text to search for. */
+export function parseQuery(query: string, inProject?: string) {
+  const tags: string[] = [];
+  let project = slugify(inProject ?? "") || null;
+  const text = query
+    .replace(/\b(tag|project):(\S+)/gi, (_, key: string, value: string) => {
+      if (key.toLowerCase() === "tag") tags.push(slugify(value));
+      else project = slugify(value) || project;
+      return " ";
+    })
+    .trim();
+  return { text, tags, project };
+}
+
+/** A project is the page its content is filed under, so this covers everything nested below the page with slug $1. */
+export const SECTION_CTE = `section AS (
+  SELECT id FROM public.pages WHERE slug = $1::text
+  UNION SELECT c.id FROM public.pages c JOIN section s ON c.parent_id = s.id)`;
 
 /** With fewer full matches than this, search adds partial ones. */
 const ENOUGH_HITS = 5;

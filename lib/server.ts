@@ -1,11 +1,13 @@
 import "server-only";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { getPool, pgDb } from "./db";
 import { Artifacts } from "./artifacts";
 import { Conversations } from "./conversations";
+import { bedrockEmbedder } from "./embed";
 import { Notes } from "./notes";
 import { OAuth } from "./oauth";
 import { Posts } from "./posts";
+import { blendedSearch, Vectors } from "./vectors";
 import { Wiki, WikiError } from "./wiki";
 
 export function getWiki(): Wiki {
@@ -18,11 +20,34 @@ export const getNotes = () => new Notes(pgDb(getPool()));
 export const getOAuth = () => new OAuth(pgDb(getPool()));
 export const getPosts = () => new Posts(pgDb(getPool()));
 
-/** Wrap a route handler so WikiErrors become JSON responses with the right status. */
+export const searchWiki = (query: string) => blendedSearch(pgDb(getPool()), bedrockEmbedder(), query);
+
+/**
+ * Update the vectors of changed pages once the response has gone out, so saving isn't slowed down or broken by it.
+ * A page that's missed stays marked as out of date and is picked up after the next save, or by npm run db:embed.
+ */
+function indexAfterResponse() {
+  const embedder = bedrockEmbedder();
+  if (!embedder) return;
+  after(async () => {
+    try {
+      await new Vectors(pgDb(getPool()), embedder).indexPending({ budgetMs: 8000 });
+    } catch (err) {
+      console.error("Couldn't update vectors:", err instanceof Error ? err.message : err);
+    }
+  });
+}
+
+/**
+ * Wrap a route handler so WikiErrors become JSON responses with the right status.
+ * Anything that isn't a plain read may have changed a page, so vectors are checked afterwards.
+ */
 export function handle<A extends unknown[]>(fn: (...args: A) => Promise<Response>) {
   return async (...args: A): Promise<Response> => {
     try {
-      return await fn(...args);
+      const res = await fn(...args);
+      if (args[0] instanceof Request && args[0].method !== "GET") indexAfterResponse();
+      return res;
     } catch (err) {
       if (err instanceof WikiError) {
         return NextResponse.json({ error: err.message, ...err.data }, { status: err.status });

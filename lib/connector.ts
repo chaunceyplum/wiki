@@ -5,8 +5,10 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { Artifacts } from "./artifacts";
+import { blendedSearch } from "./vectors";
 import { findSecrets } from "../cli/secrets.mjs";
 import type { Db } from "./db";
+import type { Embedder } from "./embed";
 import { Notes, type PageNote } from "./notes";
 import { type Post, type PostInput, Posts, reviewPost } from "./posts";
 import { normalizeTags, slugify } from "./slug";
@@ -30,7 +32,7 @@ const guard =
     }
   };
 
-export function createConnector(db: Db, base: string): McpServer {
+export function createConnector(db: Db, base: string, embedder: Embedder | null = null): McpServer {
   const wiki = new Wiki(db);
   const artifacts = new Artifacts(db);
   const posts = new Posts(db);
@@ -114,7 +116,7 @@ export function createConnector(db: Db, base: string): McpServer {
     {
       title: "Search wiki",
       description:
-        "Full-text search over the user's wiki. Takes keywords or a whole question. Add tag:name to filter by tag. " +
+        "Search the user's wiki by keyword and by meaning. Takes keywords or a whole question. Add tag:name to filter by tag. " +
         "Returns titles, ids, snippets, and the best-matching section with the offset to read it from.",
       inputSchema: {
         query: z.string().min(1).max(500),
@@ -125,15 +127,15 @@ export function createConnector(db: Db, base: string): McpServer {
     guard(async ({ query, project }) => {
       if (project && !(await wiki.findPage(slugify(project))))
         return text(`No project called "${project}". Use list_projects to see them.`, true);
-      const hits = await wiki.search(query, 15, { project });
+      const hits = await blendedSearch(db, embedder, query, 15, { project });
       if (!hits.length) return text("No pages match.");
-      const sections = await wiki.matchingSections(query, hits.map((h) => h.slug));
+      const sections = await wiki.matchingSections(query, hits.filter((h) => !h.section).map((h) => h.slug));
       return text(
         hits
           .map((h) => {
-            const s = sections.get(h.slug);
+            const s = h.section ?? sections.get(h.slug);
             return (
-              `${h.title}${h.partial ? " (matches some of the words)" : ""}\n  id: ${h.slug}\n` +
+              `${h.title}${h.related ? " (related)" : h.partial ? " (matches some of the words)" : ""}\n  id: ${h.slug}\n` +
               (s ? `  section: ${s.heading} (offset: ${s.offset})\n` : "") +
               `  ${h.snippet.replace(/<<<|>>>/g, "").replace(/\s+/g, " ").trim()}`
             );

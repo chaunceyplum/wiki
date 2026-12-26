@@ -16,7 +16,8 @@ try {
       ('artifacts', 'content_hash'), ('posts', 'source_slugs'),
       ('conversations', 'synced_revision_id'), ('turns', 'turn_key'),
       ('oauth_codes', 'code_challenge'), ('oauth_grants', 'refresh_hash'),
-      ('post_revisions', 'post_id'), ('page_notes', 'angles')) AS t(name, col)
+      ('post_revisions', 'post_id'), ('page_notes', 'angles'),
+      ('page_chunks', 'embedding'), ('page_vectors', 'revision_id')) AS t(name, col)
     WHERE to_regclass('public.' || t.name) IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM information_schema.columns c
         WHERE c.table_schema = 'public' AND c.table_name = t.name AND c.column_name = t.col)`);
@@ -24,6 +25,15 @@ try {
     throw new Error(`This database already has other tables named: ${foreign.map((r) => r.name).join(", ")}. Use a separate database.`);
   }
   await pool.query(readFileSync(join(import.meta.dirname, "../db/schema.sql"), "utf8"));
+  const { rowCount: hasVectors } = await pool.query("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'");
+  if (hasVectors) {
+    try {
+      await pool.query(readFileSync(join(import.meta.dirname, "../db/vectors.sql"), "utf8"));
+      console.log("✓ vector tables ready (npm run db:embed fills them)");
+    } catch (err) {
+      console.warn(`Vector search not set up: ${err instanceof Error ? err.message : err}. Everything else works without it.`);
+    }
+  } else console.log("  no pgvector on this database, so search uses keywords only");
   // Re-run the search trigger so existing rows pick up any change to the search vector definition.
   await pool.query("UPDATE public.pages SET title = title");
   const seeded = await seedIfEmpty(new Wiki(pgDb(pool)));

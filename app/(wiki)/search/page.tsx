@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { getWiki } from "@/lib/server";
+import { searchWiki } from "@/lib/server";
 import { timeAgo } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +24,7 @@ function Snippet({ text }: { text: string }) {
 
 export default async function SearchPage({ searchParams }: Props) {
   const { q = "" } = await searchParams;
-  const results = q.trim() ? await getWiki().search(q) : [];
+  const results = q.trim() ? await searchWiki(q) : [];
 
   return (
     <article className="page">
@@ -47,6 +47,7 @@ export default async function SearchPage({ searchParams }: Props) {
             <span className="muted small">
               {" "}
               · {timeAgo(r.updated_at)}
+              {r.related && " · related"}
               {r.partial && " · matches some of the words"}
             </span>
             <Snippet text={r.snippet} />

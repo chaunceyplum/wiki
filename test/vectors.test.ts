@@ -1,0 +1,137 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { pgliteDb } from "./pglite";
+import { bedrockEmbedder, DIMENSIONS, type Embedder } from "../lib/embed";
+import { blendedSearch, chunk, Vectors } from "../lib/vectors";
+import { Wiki } from "../lib/wiki";
+
+/** A stand-in model: one dimension per topic, so different words for the same thing point the same way. */
+const TOPICS = [/stitch|identity|same person|merge profiles/gi, /soup|recipe|cook/gi, /queue|lock|worker/gi];
+function fake(model = "fake"): Embedder & { sent: string[]; down: boolean } {
+  const e = {
+    model, sent: [] as string[], down: false,
+    async embed(texts: string[]) {
+      if (e.down) throw new Error("down");
+      e.sent.push(...texts);
+      return texts.map((t) => {
+        const v = new Array(DIMENSIONS).fill(0);
+        TOPICS.forEach((re, i) => (v[i] = (t.match(re) ?? []).length));
+        v[DIMENSIONS - 1] = 0.1;
+        return v;
+      });
+    },
+  };
+  return e;
+}
+const setup = async () => {
+  const db = await pgliteDb({ vectors: true });
+  const embedder = fake();
+  return { db, embedder, wiki: new Wiki(db), vectors: new Vectors(db, embedder) };
+};
+const long = (w: string) => `${w} `.repeat(300).trim();
+
+test("passages cover the whole page, split at headings, and keep code whole", () => {
+  const body = `Intro\n\n## One\n${long("alpha")}\n\n\`\`\`sh\n# not a heading\n\nls\n\`\`\`\n\n## Two\n${long("beta")}\n\n${"x".repeat(6000)}`;
+  const chunks = chunk(body);
+  assert.equal(chunks.map((c) => c.content).join(""), body);
+  for (const c of chunks) {
+    assert.ok(c.content.length <= 2400);
+    assert.equal(body.slice(c.start, c.start + c.content.length), c.content);
+  }
+  assert.ok(chunks.some((c) => c.heading === "Two" && c.content.startsWith("## Two")));
+  assert.ok(!chunks.some((c) => c.heading === "not a heading"));
+  assert.deepEqual(chunk(" \n"), []);
+});
+
+test("finds a page that shares no words with the search", async () => {
+  const { db, embedder, wiki, vectors } = await setup();
+  await wiki.createPage({ title: "Sky" });
+  await wiki.createPage({ title: "Profiles", parentSlug: "sky", tags: "aep", body: `## Overview\n${long("filler")}\n\n## Matching\nHow visits are recognised as the same person.` });
+  await wiki.createPage({ title: "Dinner", body: "A soup recipe" });
+  await vectors.indexPending();
+  assert.equal((await wiki.search("stitch")).length, 0);
+  const [hit, ...rest] = await blendedSearch(db, embedder, "stitch");
+  assert.deepEqual([hit.slug, hit.related, hit.section?.heading], ["profiles", true, "Matching"]);
+  assert.deepEqual(rest, [], "unrelated pages are left out");
+  assert.equal((await blendedSearch(db, embedder, "stitch project:sky tag:aep")).length, 1);
+  assert.equal((await blendedSearch(db, embedder, "stitch tag:zeta")).length, 0);
+  assert.equal((await blendedSearch(db, embedder, "stitch", 10, { project: "dinner" })).length, 0);
+});
+
+test("only changed pages and passages are sent again", async () => {
+  const { db, embedder, wiki, vectors } = await setup();
+  const one = `## One\n${long("alpha")}\n\n`;
+  await wiki.createPage({ title: "A", body: `${one}## Two\nqueue` });
+  await wiki.createPage({ title: "Empty" });
+  assert.equal(await vectors.indexPending(), 2);
+  assert.equal(embedder.sent.length, 3);
+  assert.equal(await vectors.indexPending(), 0);
+  embedder.sent = [];
+  await wiki.updatePage("a", { body: `${one}## Two\nsoup` });
+  await vectors.indexPending();
+  assert.equal(embedder.sent.length, 1);
+  assert.match(embedder.sent[0], /soup/);
+  await wiki.deletePage("a");
+  assert.equal((await db.query("SELECT 1 FROM page_chunks")).length, 1);
+  assert.equal((await new Vectors(db, fake("other")).pending()).length, 1, "a new model redoes every page");
+});
+
+test("an edit during embedding isn't lost, and a failure leaves the page waiting", async () => {
+  const { embedder, wiki, vectors } = await setup();
+  await wiki.createPage({ title: "A", body: "queue" });
+  embedder.down = true;
+  await assert.rejects(vectors.indexPending(), /down/);
+  assert.equal((await vectors.pending()).length, 1);
+  embedder.down = false;
+  const { embed } = embedder;
+  embedder.embed = async (t) => {
+    embedder.embed = embed;
+    await wiki.updatePage("a", { body: "soup" });
+    return embed(t);
+  };
+  await vectors.indexPending();
+  assert.equal((await vectors.pending()).length, 1);
+  await vectors.indexPending();
+  assert.equal((await vectors.search("recipe"))[0].content, "soup");
+});
+
+test("search still works when embedding is down, off, or not migrated", async () => {
+  const { db, embedder, wiki } = await setup();
+  await wiki.createPage({ title: "A", body: "queue" });
+  embedder.down = true;
+  assert.equal((await blendedSearch(db, embedder, "queue")).length, 1);
+  assert.equal((await blendedSearch(db, null, "queue")).length, 1);
+  const plain = await pgliteDb();
+  await new Wiki(plain).createPage({ title: "A", body: "queue" });
+  assert.equal((await blendedSearch(plain, fake(), "queue")).length, 1);
+});
+
+test("pasted keys are masked before text is sent", async () => {
+  const { embedder, wiki, vectors } = await setup();
+  await wiki.createPage({ title: "Keys", body: "queue AKIA" + "ABCDEFGHIJKLMNOP" });
+  await vectors.indexPending();
+  assert.ok(!embedder.sent.join().includes("ABCDEFGHIJKLMNOP"));
+});
+
+test("Bedrock requests: shape, order, and retry when throttled", async () => {
+  assert.equal(bedrockEmbedder("", "us-east-1"), null);
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async (url: string, init: any) => {
+    calls++;
+    if (calls === 1) return new Response("slow down", { status: 429 });
+    assert.equal(url, "https://bedrock-runtime.us-west-2.amazonaws.com/model/amazon.titan-embed-text-v2%3A0/invoke");
+    assert.equal(init.headers.Authorization, "Bearer k");
+    const { inputText, dimensions, normalize } = JSON.parse(init.body);
+    assert.deepEqual([dimensions, normalize], [1024, true]);
+    return Response.json({ embedding: new Array(1024).fill(Number(inputText)) });
+  }) as typeof fetch;
+  try {
+    const out = await bedrockEmbedder("k", "us-west-2")!.embed(["0", "1", "2", "3", "4", "5", "6"]);
+    assert.deepEqual(out.map((v) => v[0]), [0, 1, 2, 3, 4, 5, 6]);
+    globalThis.fetch = (async () => new Response("no access", { status: 403 })) as typeof fetch;
+    await assert.rejects(bedrockEmbedder("k")!.embed(["x"]), /Bedrock 403: no access/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
