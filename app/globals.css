@@ -322,3 +322,8 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; padding: 0 1
 .status.published { color: #2a8a4a; }
 .error { color: var(--missing); }
 .post-source { width: 100%; min-height: 60vh; resize: vertical; font-family: var(--mono); font-size: 14px; line-height: 1.6; padding: 16px; border-radius: var(--radius); }
+.angles { margin: 6px 0 0; padding-left: 20px; font-size: 14px; }
+.results .angles li { padding: 2px 0; border: 0; }
+.page-summary { margin: -8px 0 24px; color: var(--muted); }
+.post-history { margin: 24px 0; font-size: 14px; }
+.post-history pre { white-space: pre-wrap; max-height: 50vh; overflow-y: auto; }

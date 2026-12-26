@@ -35,13 +35,14 @@ export function passwordMatches(given: string): boolean {
   return timingSafeEqual(a, b);
 }
 
-/** What the Claude Code sync token may do: read pages, add artifacts, conversations and drafts. It can't edit, publish or delete. */
+/** What the Claude Code sync token may do: read pages and posts, add artifacts, conversations and drafts. It can't edit, publish or delete. */
 const TOKEN_ROUTES: [method: string, path: RegExp][] = [
   ["GET", /^\/api\/pages(\/[^/]+)?$/],
   ["GET", /^\/api\/search$/],
   ["GET", /^\/api\/artifacts$/],
   ["POST", /^\/api\/artifacts$/],
   ["POST", /^\/api\/conversations$/],
+  ["GET", /^\/api\/posts(\/\d+)?$/],
   ["POST", /^\/api\/posts$/],
 ];
 

@@ -7,6 +7,7 @@ import { pgliteDb } from "./pglite";
 import { Artifacts } from "../lib/artifacts";
 import { createConnector } from "../lib/connector";
 import { baseUrl, OAuth, parseAuthorize, register } from "../lib/oauth";
+import { Posts } from "../lib/posts";
 import { Wiki } from "../lib/wiki";
 
 const BASE = "https://wiki.test";
@@ -105,7 +106,9 @@ async function connect() {
 
 test("Claude can save, find and read a page", async () => {
   const { call, wiki, client } = await connect();
-  assert.deepEqual((await client.listTools()).tools.map((t) => t.name).sort(), ["list_projects", "read_page", "save_page", "search_wiki"]);
+  assert.deepEqual((await client.listTools()).tools.map((t) => t.name).sort(), [
+    "create_draft", "describe_page", "list_posts", "list_projects", "list_stories", "read_page", "read_post", "save_page", "search_wiki", "update_draft",
+  ]);
   const r = await call("save_page", { title: "Queue notes", content: "# Queue notes\n\nUses advisory locks.", tags: ["AWS Stuff"] });
   assert.match(r.text, /Saved: https:\/\/wiki\.test\/wiki\/queue-notes \(in Claude Chats\)/);
   const page = await wiki.getPage("queue-notes");
@@ -155,4 +158,86 @@ test("secrets are refused, HTML keeps its title, long pages come in parts, bad i
   assert.match(first.text, /3 characters left\. Continue with offset: 60000/);
   assert.match((await call("read_page", { page: "long", offset: 60_000 })).text, /END$/);
   assert.ok((await call("read_page", { page: "nope" })).error);
+});
+
+test("Claude can draft and revise a post, but not over your edits or once it's live", async () => {
+  process.env.BLOG_BLOCKED_TERMS = "Acme Corp";
+  const { call, db, wiki } = await connect();
+  const posts = new Posts(db);
+  await call("save_page", { title: "Queue notes", content: "Uses advisory locks." });
+  assert.ok((await call("create_draft", { title: "Q", body: "x", sources: ["nope"] })).error);
+  assert.ok((await call("create_draft", { title: "Q", body: "AKIA" + "ABCDEFGHIJKLMNOP" })).error);
+  assert.equal((await posts.list()).length, 0);
+
+  const made = await call("create_draft", { title: "Locks", body: "At Acme Corp we", sources: [`${BASE}/wiki/queue-notes`] });
+  assert.match(made.text, /https:\/\/wiki\.test\/posts\/1[\s\S]*block list: Acme Corp/);
+  const version = async () => Number((await call("read_post", { id: 1 })).text.match(/Version: (\d+)/)![1]);
+  const v1 = await version();
+  assert.match((await call("update_draft", { id: 1, version: v1, body: "We" })).text, /Draft updated/);
+  const p = await posts.get(1);
+  assert.deepEqual([p.title, p.body, p.status, p.source_slugs], ["Locks", "We", "draft", ["queue-notes"]]);
+
+  await posts.update(1, { body: "my words" });
+  const stale = await call("update_draft", { id: 1, version: v1, body: "overwrite" });
+  assert.ok(stale.error && /read_post again/.test(stale.text));
+  assert.equal((await posts.get(1)).body, "my words");
+  assert.deepEqual((await posts.revisions(1)).map((r) => [r.author, r.body]), [["you", "my words"], ["Claude", "We"], ["Claude", "At Acme Corp we"]]);
+
+  // Renaming the source page keeps the post linked to it.
+  await wiki.updatePage("queue-notes", { title: "Lock notes" });
+  assert.deepEqual((await posts.get(1)).source_slugs, ["lock-notes"]);
+
+  await posts.publish(1);
+  const live = await call("update_draft", { id: 1, version: await version(), body: "sneaky" });
+  assert.ok(live.error && /published/.test(live.text));
+  assert.equal((await posts.publishedBySlug("locks"))!.body, "my words");
+});
+
+test("saving with no changes adds no version", async () => {
+  const posts = new Posts(await pgliteDb());
+  const p = await posts.createDraft({ title: "A", body: "x" });
+  assert.equal((await posts.update(p.id, { body: "x" })).revision_id, p.revision_id);
+  await assert.rejects(posts.update(p.id, { body: "y" }, { baseRevisionId: p.revision_id - 1 }), /changed since/);
+});
+
+test("story backlog: summaries, ideas, and status that follows the posts", async () => {
+  const { call, wiki, db } = await connect();
+  await call("save_page", { title: "Queue notes", content: "Uses advisory locks.", project: "Sky" });
+  const todo = async () => (await call("list_stories", { needs_summary: true })).text;
+  assert.match(await todo(), /queue-notes/);
+  assert.ok(!/id: (sky|claude-code)\)/.test(await todo()), "project pages aren't stories");
+  await call("describe_page", { page: "queue-notes", summary: "How the queue\nuses locks.", angles: ["Why not SQS"] });
+  assert.match(await todo(), /Every page has a summary/);
+  assert.match((await call("list_projects", { project: "Sky" })).text, /How the queue uses locks\./);
+  assert.match((await call("list_stories")).text, /\[idea\][\s\S]*Why not SQS/);
+
+  await wiki.updatePage("queue-notes", { body: "Uses SQS now." });
+  assert.match(await todo(), /changed since its summary/);
+  await call("describe_page", { page: "queue-notes", angles: ["Moving to SQS"] });
+  assert.match(await todo(), /changed since its summary/, "new ideas alone don't make the summary current");
+
+  await call("create_draft", { title: "SQS", body: "x", sources: ["queue-notes"] });
+  assert.match((await call("list_stories")).text, /\[drafted\]/);
+  process.env.BLOG_BLOCKED_TERMS = "none";
+  await new Posts(db).publish(1);
+  assert.match((await call("list_projects", { project: "Sky" })).text, /\[blog: published\]/);
+  assert.ok((await call("describe_page", { page: "nope", summary: "x" })).error);
+  assert.ok((await call("describe_page", { page: "queue-notes", summary: "AKIA" + "ABCDEFGHIJKLMNOP" })).error);
+});
+
+test("search takes whole questions, stays in a project, and points to the section", async () => {
+  const { call } = await connect();
+  const long = "filler ".repeat(200);
+  await call("save_page", { title: "Profiles", project: "Sky", content: `## Overview\n${long}\n\n## Identity stitching\nWeb and phone visits become one profile.` });
+  await call("save_page", { title: "Cooking", project: "Home", content: "## Soup\nHow we stitch a recipe together." });
+  await call("save_page", { title: "Unrelated", project: "Home", content: "How do we do the web?" });
+  const q = "how do we stitch identity across web and call center";
+  const r = await call("search_wiki", { query: q });
+  assert.match(r.text, /^Profiles \(matches some of the words\)\n  id: profiles\n  section: Identity stitching \(offset: \d+\)/);
+  assert.ok(!/Unrelated|Cooking/.test(r.text), "one word in common isn't enough");
+  const offset = Number(r.text.match(/offset: (\d+)/)![1]);
+  assert.match((await call("read_page", { page: "profiles", offset })).text, /\n\n## Identity stitching/);
+  assert.match((await call("search_wiki", { query: "stitch", project: "home" })).text, /^Cooking\n/);
+  assert.equal((await call("search_wiki", { query: "identity", project: "home" })).text, "No pages match.");
+  assert.ok((await call("search_wiki", { query: "identity", project: "nope" })).error);
 });

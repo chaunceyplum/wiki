@@ -137,39 +137,85 @@ export class Wiki {
     };
   }
 
-  /** Full-text search. Supports `tag:foo` filters mixed with free text. Last term is prefix-matched. */
-  async search(query: string, limit = 30) {
+  /**
+   * Full-text search. Supports `tag:foo` and `project:foo` filters mixed with free text. Last term is prefix-matched.
+   * Pages matching every word come first. If there are only a few, pages matching at least half of the meaningful
+   * words follow, marked `partial`, so a question asked in full still finds something.
+   */
+  async search(query: string, limit = 30, opts: { project?: string } = {}): Promise<SearchHit[]> {
     const tags: string[] = [];
+    let project = slugify(opts.project ?? "") || null;
     const text = query
-      .replace(/\btag:(\S+)/gi, (_, t: string) => {
-        tags.push(slugify(t));
+      .replace(/\b(tag|project):(\S+)/gi, (_, key: string, value: string) => {
+        if (key.toLowerCase() === "tag") tags.push(slugify(value));
+        else project = slugify(value) || project;
         return " ";
       })
       .trim();
     const tsq = toTsQuery(text);
-    if (!tsq && !tags.length) return [];
+    if (!tsq && !tags.length && !project) return [];
+
+    // A project is the page its content is filed under, so this covers everything nested below that page.
+    const section = `section AS (
+      SELECT id FROM public.pages WHERE slug = $1::text
+      UNION SELECT c.id FROM public.pages c JOIN section s ON c.parent_id = s.id)`;
+    const filter = `($1::text IS NULL OR p.id IN (SELECT id FROM section)) AND ($2::text[] = '{}' OR p.tags @> $2)`;
 
     if (!tsq) {
       return this.db.query<SearchHit>(
-        `SELECT slug, title, left(body, 200) AS snippet, updated_at
-         FROM public.pages WHERE tags @> $1 ORDER BY updated_at DESC LIMIT $2`,
-        [tags, limit],
+        `WITH RECURSIVE ${section}
+         SELECT p.slug, p.title, left(p.body, 200) AS snippet, p.updated_at, false AS partial
+         FROM public.pages p WHERE ${filter} ORDER BY p.updated_at DESC LIMIT $3`,
+        [project, tags, limit],
       );
     }
-    return this.db.query<SearchHit>(
-      `WITH q AS (SELECT to_tsquery('english', $1) AS en, to_tsquery('simple', $1) AS raw),
-            hl AS (SELECT 'StartSel=<<<, StopSel=>>>, MaxWords=35, MinWords=12, MaxFragments=2, FragmentDelimiter=" … "' AS opts)
-       SELECT p.slug, p.title, p.updated_at,
+    const headline = `'StartSel=<<<, StopSel=>>>, MaxWords=35, MinWords=12, MaxFragments=2, FragmentDelimiter=" … "'`;
+    const hits = await this.db.query<SearchHit>(
+      `WITH RECURSIVE ${section},
+            q AS (SELECT to_tsquery('english', $4) AS en, to_tsquery('simple', $4) AS raw),
+            hl AS (SELECT ${headline} AS opts)
+       SELECT p.slug, p.title, p.updated_at, false AS partial,
               -- Stemmed highlight first; fall back to raw words for partial-word (prefix) matches.
               CASE WHEN ts_headline('english', p.body, q.en, hl.opts) LIKE '%<<<%'
                    THEN ts_headline('english', p.body, q.en, hl.opts)
                    ELSE ts_headline('simple', p.body, q.raw, hl.opts) END AS snippet
        FROM public.pages p, hl, (SELECT en, raw, en || raw AS query FROM q) q
-       WHERE p.search_vector @@ q.query AND ($2::text[] = '{}' OR p.tags @> $2)
+       WHERE p.search_vector @@ q.query AND ${filter}
        ORDER BY ts_rank_cd(p.search_vector, q.query) DESC, p.updated_at DESC
        LIMIT $3`,
-      [tsq, tags, limit],
+      [project, tags, limit, tsq],
     );
+    const terms = tsq.split(" & ");
+    if (hits.length >= Math.min(ENOUGH_HITS, limit) || terms.length < 2) return hits;
+
+    // The English dictionary drops words like "how" and "the", so they don't count as matches.
+    const partial = await this.db.query<SearchHit>(
+      `WITH RECURSIVE ${section},
+            t AS (SELECT DISTINCT to_tsquery('english', term) AS q FROM unnest($4::text[]) AS term
+                  WHERE numnode(to_tsquery('english', term)) > 0),
+            q AS (SELECT to_tsquery('english', array_to_string($4::text[], ' | ')) AS any_term),
+            m AS (SELECT p.*, (SELECT count(*) FROM t WHERE p.search_vector @@ t.q) AS matched
+                  FROM public.pages p, q WHERE p.search_vector @@ q.any_term AND p.slug <> ALL($5::text[]) AND ${filter})
+       SELECT m.slug, m.title, m.updated_at, true AS partial, ts_headline('english', m.body, q.any_term, ${headline}) AS snippet
+       FROM m, q
+       WHERE m.matched >= ceil((SELECT count(*) FROM t) / 2.0)
+       ORDER BY m.matched DESC, ts_rank(m.search_vector, q.any_term) DESC, m.updated_at DESC
+       LIMIT $3`,
+      [project, tags, limit - hits.length, terms, hits.map((h) => h.slug)],
+    );
+    return [...hits, ...partial];
+  }
+
+  /** The part of each page that best matches a search, for a reader who would rather not open the whole page. */
+  async matchingSections(query: string, slugs: string[]): Promise<Map<string, Section>> {
+    const text = query.replace(/\b(tag|project):\S+/gi, " ");
+    const rows = await this.db.query<{ slug: string; body: string }>(`SELECT slug, body FROM public.pages WHERE slug = ANY($1)`, [slugs]);
+    const out = new Map<string, Section>();
+    for (const { slug, body } of rows) {
+      const s = bestSection(body, text);
+      if (s) out.set(slug, s);
+    }
+    return out;
   }
 
   async tagCounts() {
@@ -287,7 +333,14 @@ export class Wiki {
         input.message || (renamed ? `Renamed from "${page.title}"` : ""),
         db,
       );
-      if (renamed) await this.rewriteInboundLinks(page.slug, title, page.id, db);
+      if (renamed) {
+        await this.rewriteInboundLinks(page.slug, title, page.id, db);
+        // Posts remember which pages they came from by slug.
+        await db.query(`UPDATE public.posts SET source_slugs = array_replace(source_slugs, $1, $2) WHERE $1 = ANY(source_slugs)`, [
+          page.slug,
+          newSlug,
+        ]);
+      }
       return newSlug;
     });
     return this.getPage(finalSlug);
@@ -387,6 +440,47 @@ export interface SearchHit {
   title: string;
   snippet: string;
   updated_at: Date;
+  /** Matches some of the words, not all of them. */
+  partial: boolean;
+}
+
+/** With fewer full matches than this, search adds partial ones. */
+const ENOUGH_HITS = 5;
+
+export interface Section {
+  heading: string;
+  /** Where it starts in the page body, for reading from there. */
+  offset: number;
+}
+
+/** The headed section containing the most distinct search words. null if the page has no headings or none match. */
+export function bestSection(body: string, text: string): Section | null {
+  const words = [...new Set(text.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? [])];
+  const long = words.filter((w) => w.length > 3);
+  // Matching on the start of a word is a rough stand-in for stemming: "stitching" looks for "stitch".
+  const patterns = (long.length ? long : words).map((w) => {
+    const stem = w.length > 6 ? w.slice(0, w.length - 3) : w;
+    return new RegExp(`(?<![\\p{L}\\p{N}_])${stem}`, "iu");
+  });
+  const starts: Section[] = [];
+  let offset = 0;
+  let fence = "";
+  for (const line of body.split("\n")) {
+    const mark = line.match(/^\s{0,3}(`{3,}|~{3,})/)?.[1];
+    if (mark && !fence) fence = mark;
+    else if (mark && mark.startsWith(fence)) fence = "";
+    const heading = !fence && line.match(/^#{1,6}\s+(.+?)\s*#*\s*$/)?.[1];
+    if (heading) starts.push({ heading, offset });
+    offset += line.length + 1;
+  }
+  let best: Section | null = null;
+  let top = 0;
+  starts.forEach((s, i) => {
+    const part = body.slice(s.offset, starts[i + 1]?.offset);
+    const score = patterns.filter((p) => p.test(part)).length + patterns.filter((p) => p.test(s.heading)).length / 10;
+    if (score > top) [best, top] = [s, score];
+  });
+  return best;
 }
 
 /** Free text -> safe tsquery: terms ANDed, last term prefix-matched. No user syntax reaches Postgres. */

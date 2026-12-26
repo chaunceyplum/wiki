@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { pgliteDb } from "./pglite";
 import { Artifacts, bodyOf, kindOf, titleOf } from "../lib/artifacts";
 import { Posts, publicMarkdown, reviewPost } from "../lib/posts";
+import { extractLinks } from "../lib/markdown";
 import { tokenAllows } from "../lib/auth";
 import { findSecrets } from "../cli/secrets.mjs";
 import { Wiki } from "../lib/wiki";
@@ -82,6 +83,38 @@ test("HTML artifacts keep the original and index only their text", async () => {
   assert.equal((await wiki.search("zebra")).length, 0);
 });
 
+test("HTML becomes structured Markdown", () => {
+  const md = bodyOf("html", `<title>T</title><nav><a href="#a">Jump</a></nav><h1>T</h1><h2><span>01</span><span>Setup</span></h2>
+    <p>See <a href="https://x.test/a">docs</a> and <a href="./b.html">local</a>. [[Secret]]</p><ul><li>One</li></ul>
+    <table><tr><th>K</th><th>V</th></tr><tr><td>a</td><td><p>x</p><ul><li>l1</li><li>l2</li></ul></td></tr></table>
+    <pre><code class="language-js"><span>const</span> <span>a</span><span>=</span>1</code></pre>
+    <svg><style>.q{}</style><text>Browser</text><text>Agent <tspan>loop</tspan></text></svg><img src="data:image/png;base64,AAAA">`, "T");
+  assert.ok(!/^# T$/m.test(md) && !/Jump|base64|\.q/.test(md), md);
+  assert.match(md, /^## 01 Setup$/m);
+  assert.match(md, /\[docs\]\(https:\/\/x\.test\/a\) and local\./);
+  assert.match(md, /^- One$/m);
+  assert.match(md, /^\| a \| x l1; l2 \|$/m);
+  assert.match(md, /```js\nconst a=1\n```/);
+  assert.match(md, /Diagram: Browser · Agent loop/);
+  assert.deepEqual(extractLinks(md), [], "brackets in the HTML don't turn into wiki links");
+  assert.match(bodyOf("html", "<div>".repeat(5000) + "deep", "T"), /deep/);
+});
+
+test("rebuilding HTML pages skips edited ones and is safe to repeat", async () => {
+  const { db, wiki, artifacts } = await setup();
+  for (const n of ["old", "mine"]) {
+    await artifacts.ingest({ project: "p", path: `${n}.html`, content: `<title>${n}</title><h2>Part</h2><p>text</p>` });
+    await wiki.updatePage(n, { body: "```text\nPart text\n```\n" });
+  }
+  // "old" looks as an earlier version saved it. "mine" was edited since.
+  const { revisionId } = await wiki.getPage("old");
+  await db.query(`UPDATE artifacts SET synced_revision_id = $1 WHERE path = 'old.html'`, [revisionId]);
+  assert.deepEqual(await artifacts.rebuildHtml(), { rebuilt: ["old"], edited: ["mine"] });
+  assert.match((await wiki.getPage("old")).body, /^## Part$/m);
+  assert.deepEqual((await artifacts.rebuildHtml()).rebuilt, []);
+  assert.equal((await artifacts.ingest({ project: "p", path: "old.html", content: "<title>old</title><p>v2</p>" })).status, "updated");
+});
+
 test("bad input and secrets are refused, and nothing is stored", async () => {
   const { artifacts, wiki } = await setup();
   const bad = [
@@ -131,7 +164,7 @@ test("blog: drafts are private, checks gate publishing, live edits are re-checke
   await wiki.updatePage("queue-notes", { body: "private now" });
   assert.equal((await posts.publishedBySlug("queues"))!.body, "How I run it");
   await assert.rejects(posts.update(p.id, { body: "Zed did it" }), /Zed/);
-  await posts.update(p.id, { body: "Zed did it" }, ["Zed"]);
+  await posts.update(p.id, { body: "Zed did it" }, { confirmedTerms: ["Zed"] });
   await assert.rejects(posts.update(p.id, { body: fakeKey }), /secret/);
   assert.equal((await posts.update(p.id, { title: "New name" })  .catch((e) => e)).status, 409, "Zed is still in it");
   await assert.rejects(posts.delete(p.id), /Unpublish/);
@@ -159,6 +192,7 @@ test("the sync token can add but not edit, publish or delete", () => {
   const ok = `Bearer ${"t".repeat(32)}`;
   assert.ok(tokenAllows(ok, "POST", "/api/artifacts"));
   assert.ok(tokenAllows(ok, "POST", "/api/posts"));
+  assert.ok(tokenAllows(ok, "GET", "/api/posts/12"));
   assert.ok(!tokenAllows("Bearer nope", "POST", "/api/artifacts"));
   assert.ok(!tokenAllows(null, "POST", "/api/artifacts"));
   for (const [m, p] of [["POST", "/api/posts/1/publish"], ["PUT", "/api/posts/1"], ["DELETE", "/api/pages/a"], ["POST", "/api/pages"], ["GET", "/wiki/home"]])

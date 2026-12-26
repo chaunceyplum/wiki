@@ -32,8 +32,8 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
         </div>
         <h1>Connect Claude?</h1>
         <p>
-          Claude will be able to <strong>read every page</strong> and <strong>save pages</strong>, including new
-          versions of ones it saved before. It can&apos;t delete pages, publish posts or overwrite pages you&apos;ve edited.
+          Claude will be able to <strong>read every page and post</strong>, <strong>save pages</strong>, including new
+          versions of ones it saved before, and <strong>write blog drafts</strong>. It can&apos;t delete pages, publish posts or overwrite pages you&apos;ve edited.
         </p>
         <p className="muted small">
           You&apos;ll go back to <strong>{host}</strong>. Only continue if you just started this from Claude.

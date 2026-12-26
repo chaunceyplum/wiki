@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Db } from "./db";
 import { findSecrets } from "../cli/secrets.mjs";
+import { htmlToMarkdown } from "./html";
 import { slugify } from "./slug";
 import { Wiki, WikiError } from "./wiki";
 
@@ -101,7 +102,20 @@ export function titleOf(path: string, content: string): string {
   return slugify(title) ? title : slugify(base) ? base : file;
 }
 
-/** The wiki page body for an artifact. HTML and SVG are shown in a frame, so the body is just their searchable text. */
+function htmlBody(html: string, title: string): string | null {
+  try {
+    // The page already shows the title, so drop the first H1 if it repeats it.
+    return htmlToMarkdown(html)
+      .replace(/^# (.+)\n*/m, (line, h1: string) => (slugify(h1) === slugify(title) ? "" : line))
+      .slice(0, MAX_TEXT);
+  } catch (err) {
+    // Extremely nested markup can overflow the converter. Plain text is still searchable.
+    if (err instanceof RangeError) return null;
+    throw err;
+  }
+}
+
+/** The wiki page body for an artifact. HTML and SVG are shown in a frame; the body is what search and Claude read. */
 export function bodyOf(format: string, content: string, title: string): string {
   if (format === "markdown") {
     let body = content.replace(FRONTMATTER, (_, yaml: string) => `\`\`\`yaml\n${yaml}\n\`\`\`\n\n`);
@@ -111,6 +125,10 @@ export function bodyOf(format: string, content: string, title: string): string {
     return body.trimStart();
   }
   if (format === "mermaid") return `\`\`\`mermaid\n${content.trim()}\n\`\`\`\n`;
+  if (format === "html") {
+    const body = htmlBody(content, title);
+    if (body != null) return body && `${body}\n`;
+  }
   const text = htmlText(content).slice(0, MAX_TEXT).replace(/`{3,}/g, "``");
   return text ? `\`\`\`text\n${text}\n\`\`\`\n` : "";
 }
@@ -261,6 +279,34 @@ export class Artifacts {
     });
   }
 
+  /**
+   * Redo HTML pages from their stored originals, after a change to how they're converted.
+   * Pages you've edited are left alone. Safe to repeat: an unchanged page gets no new revision.
+   */
+  async rebuildHtml(): Promise<{ rebuilt: string[]; edited: string[] }> {
+    const rebuilt: string[] = [];
+    const edited: string[] = [];
+    const rows = await this.db.query<{ id: number }>(
+      `SELECT id FROM public.artifacts WHERE format = 'html' AND page_id IS NOT NULL ORDER BY id`,
+    );
+    for (const { id } of rows) {
+      await this.db.tx(async (db) => {
+        await db.query(`SELECT pg_advisory_xact_lock(hashtext('public.artifacts'))`);
+        const [row] = await db.query<ArtifactRow>(`${SELECT} WHERE a.id = $1`, [id]);
+        if (!row?.slug) return;
+        const page = await new Wiki(db).getPage(row.slug);
+        if (page.body === bodyOf(row.format, row.content, page.title)) return;
+        if (page.revisionId !== row.synced_revision_id) {
+          edited.push(page.slug);
+          return;
+        }
+        await this.writePage(db, id, page.slug, row.format, row.content, page.title, "Converted from HTML to Markdown");
+        rebuilt.push(page.slug);
+      });
+    }
+    return { rebuilt, edited };
+  }
+
   /** Replace a hand-edited page with the held-back source version. The edits stay in the page's history. */
   async acceptPending(id: number) {
     return this.db.tx(async (db) => {
@@ -271,10 +317,10 @@ export class Artifacts {
     });
   }
 
-  private async writePage(db: Db, id: number, slug: string, format: string, content: string, title: string) {
+  private async writePage(db: Db, id: number, slug: string, format: string, content: string, title: string, message = "Synced from Claude Code") {
     const page = await new Wiki(db).updatePage(slug, {
       body: bodyOf(format, content, title),
-      message: "Synced from Claude Code",
+      message,
     });
     await db.query(`UPDATE public.artifacts SET synced_revision_id = $1, pending = false WHERE id = $2`, [
       page.revisionId,

@@ -12,6 +12,28 @@ export interface PostInput {
   sources?: string[];
 }
 
+export interface SaveOptions {
+  /** Names on the block list you've confirmed are harmless. */
+  confirmedTerms?: string[];
+  /** The version the edit started from. A newer one means someone else saved, so the edit is refused. */
+  baseRevisionId?: number | null;
+  author?: PostAuthor;
+  /** Refuse if the post is public. */
+  draftOnly?: boolean;
+}
+
+export type PostAuthor = "you" | "Claude";
+
+export interface PostRevision {
+  id: number;
+  author: PostAuthor;
+  title: string;
+  summary: string;
+  body: string;
+  tags: string[];
+  created_at: Date;
+}
+
 export interface Post {
   id: number;
   slug: string;
@@ -24,7 +46,12 @@ export interface Post {
   published_at: Date | null;
   created_at: Date;
   updated_at: Date;
+  /** The latest saved version. */
+  revision_id: number;
 }
+
+/** revision_id is computed, so it's selected along with the row. */
+const COLUMNS = `*, (SELECT max(r.id) FROM public.post_revisions r WHERE r.post_id = posts.id) AS revision_id`;
 
 export interface Review {
   /** Can't be published until fixed. */
@@ -56,40 +83,42 @@ export class Posts {
   constructor(private db: Db) {}
 
   list(): Promise<Post[]> {
-    return this.db.query(`SELECT * FROM public.posts ORDER BY (status = 'draft') DESC, coalesce(published_at, updated_at) DESC`);
+    return this.db.query(`SELECT ${COLUMNS} FROM public.posts ORDER BY (status = 'draft') DESC, coalesce(published_at, updated_at) DESC`);
   }
 
   async get(id: number): Promise<Post> {
-    const [p] = Number.isSafeInteger(id) ? await this.db.query<Post>(`SELECT * FROM public.posts WHERE id = $1`, [id]) : [];
+    const [p] = Number.isSafeInteger(id) ? await this.db.query<Post>(`SELECT ${COLUMNS} FROM public.posts WHERE id = $1`, [id]) : [];
     if (!p) throw new WikiError(404, "Post not found");
     return p;
   }
 
   published(): Promise<Post[]> {
-    return this.db.query(`SELECT * FROM public.posts WHERE status = 'published' ORDER BY published_at DESC`);
+    return this.db.query(`SELECT ${COLUMNS} FROM public.posts WHERE status = 'published' ORDER BY published_at DESC`);
   }
 
   async publishedBySlug(slug: string): Promise<Post | null> {
-    const [p] = await this.db.query<Post>(`SELECT * FROM public.posts WHERE slug = $1 AND status = 'published'`, [slug]);
+    const [p] = await this.db.query<Post>(`SELECT ${COLUMNS} FROM public.posts WHERE slug = $1 AND status = 'published'`, [slug]);
     return p ?? null;
   }
 
   /** New posts are always drafts. There is no way to create one that is already public. */
-  async createDraft(input: PostInput): Promise<Post> {
+  async createDraft(input: PostInput, author: PostAuthor = "you"): Promise<Post> {
     const title = String(input.title ?? "").trim();
     if (!slugify(title)) throw new WikiError(400, "Title is required");
-    const [p] = await this.db.query<Post>(
-      `INSERT INTO public.posts (slug, title, summary, body, tags, source_slugs) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-      [
-        await this.freeSlug(title, null),
-        title,
-        String(input.summary ?? "").trim(),
-        String(input.body ?? ""),
-        normalizeTags(input.tags),
-        (input.sources ?? []).map(slugify).filter(Boolean),
-      ],
-    );
-    return p;
+    return this.db.tx(async (db) => {
+      const [p] = await db.query<Post>(
+        `INSERT INTO public.posts (slug, title, summary, body, tags, source_slugs) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+        [
+          await this.freeSlug(title, null, db),
+          title,
+          String(input.summary ?? "").trim(),
+          String(input.body ?? ""),
+          normalizeTags(input.tags),
+          (input.sources ?? []).map(slugify).filter(Boolean),
+        ],
+      );
+      return this.addRevision(p, author, db);
+    });
   }
 
   async draftFromPage(pageSlug: string): Promise<Post> {
@@ -97,39 +126,54 @@ export class Posts {
     return this.createDraft({
       title: page.title,
       body: page.body,
-      tags: page.tags.filter((t: string) => t !== "claude-code"),
+      tags: page.tags.filter((t: string) => t !== "claude-code" && t !== "claude-chat"),
       sources: [page.slug],
     });
   }
 
-  async update(id: number, input: PostInput, confirmedTerms: string[] = []): Promise<Post> {
-    const p = await this.get(id);
-    const title = input.title !== undefined ? String(input.title).trim() : p.title;
-    if (!slugify(title)) throw new WikiError(400, "Title is required");
-    const next = {
-      ...p,
-      title,
-      summary: input.summary !== undefined ? String(input.summary).trim() : p.summary,
-      body: input.body !== undefined ? String(input.body) : p.body,
-      tags: input.tags !== undefined ? normalizeTags(input.tags) : p.tags,
-      // The URL follows the title until first publication, then never changes.
-      slug: p.published_at ? p.slug : await this.freeSlug(title, id),
-    };
-    // Saving a live post changes the public site, so it gets the same check as publishing.
-    if (p.status === "published") this.assertPublishable(next, confirmedTerms);
-    // The status condition stops a save that began on a draft from landing, unchecked, on a post published meanwhile.
-    const [saved] = await this.db.query<Post>(
-      `UPDATE public.posts SET title = $1, summary = $2, body = $3, tags = $4, slug = $5, updated_at = now()
-       WHERE id = $6 AND status = $7 RETURNING *`,
-      [next.title, next.summary, next.body, next.tags, next.slug, id, p.status],
+  async update(id: number, input: PostInput, opts: SaveOptions = {}): Promise<Post> {
+    await this.get(id);
+    return this.db.tx(async (db) => {
+      // Lock the row, so nobody can publish it or save over it between the checks and the write.
+      const [p] = await db.query<Post>(`SELECT ${COLUMNS} FROM public.posts WHERE id = $1 FOR UPDATE`, [id]);
+      if (!p) throw new WikiError(404, "Post not found");
+      if (opts.draftOnly && p.status !== "draft") throw new WikiError(409, "This post is published, so it can only be edited in the wiki");
+      if (opts.baseRevisionId != null && opts.baseRevisionId !== p.revision_id)
+        throw new WikiError(409, "This post changed since you opened it. Copy your changes, then reload.", { currentRevisionId: p.revision_id });
+      const title = input.title !== undefined ? String(input.title).trim() : p.title;
+      if (!slugify(title)) throw new WikiError(400, "Title is required");
+      const next = {
+        ...p,
+        title,
+        summary: input.summary !== undefined ? String(input.summary).trim() : p.summary,
+        body: input.body !== undefined ? String(input.body) : p.body,
+        tags: input.tags !== undefined ? normalizeTags(input.tags) : p.tags,
+        source_slugs: input.sources !== undefined ? input.sources.map(slugify).filter(Boolean) : p.source_slugs,
+        // The URL follows the title until first publication, then never changes.
+        slug: p.published_at ? p.slug : await this.freeSlug(title, id, db),
+      };
+      // Saving a live post changes the public site, so it gets the same check as publishing.
+      if (p.status === "published") this.assertPublishable(next, opts.confirmedTerms ?? []);
+      const [saved] = await db.query<Post>(
+        `UPDATE public.posts SET title = $1, summary = $2, body = $3, tags = $4, slug = $5, source_slugs = $6, updated_at = now()
+         WHERE id = $7 RETURNING *`,
+        [next.title, next.summary, next.body, next.tags, next.slug, next.source_slugs, id],
+      );
+      const changed = next.title !== p.title || next.summary !== p.summary || next.body !== p.body || next.tags.join() !== p.tags.join();
+      return changed ? this.addRevision(saved, opts.author ?? "you", db) : { ...saved, revision_id: p.revision_id };
+    });
+  }
+
+  async revisions(id: number): Promise<PostRevision[]> {
+    return this.db.query(
+      `SELECT id, author, title, summary, body, tags, created_at FROM public.post_revisions WHERE post_id = $1 ORDER BY id DESC LIMIT 100`,
+      [id],
     );
-    if (!saved) throw new WikiError(409, "This post changed while you were saving. Reload and try again.");
-    return saved;
   }
 
   async publish(id: number, confirmedTerms: string[] = []): Promise<Post> {
     return this.db.tx(async (db) => {
-      const [p] = await db.query<Post>(`SELECT * FROM public.posts WHERE id = $1 FOR UPDATE`, [id]);
+      const [p] = await db.query<Post>(`SELECT ${COLUMNS} FROM public.posts WHERE id = $1 FOR UPDATE`, [id]);
       if (!p) throw new WikiError(404, "Post not found");
       this.assertPublishable(p, confirmedTerms);
       const [saved] = await db.query<Post>(
@@ -160,11 +204,19 @@ export class Posts {
     if (open.length) throw new WikiError(409, `Mentions names on your block list: ${open.join(", ")}`, { terms: open });
   }
 
-  private async freeSlug(title: string, selfId: number | null): Promise<string> {
+  private async addRevision(p: Post, author: PostAuthor, db: Db): Promise<Post> {
+    const [r] = await db.query<{ id: number }>(
+      `INSERT INTO public.post_revisions (post_id, author, title, summary, body, tags) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+      [p.id, author, p.title, p.summary, p.body, p.tags],
+    );
+    return { ...p, revision_id: r.id };
+  }
+
+  private async freeSlug(title: string, selfId: number | null, db: Db): Promise<string> {
     const base = slugify(title);
     for (let n = 1; ; n++) {
       const slug = n === 1 ? base : `${base}-${n}`;
-      const [hit] = await this.db.query<{ id: number }>(`SELECT id FROM public.posts WHERE slug = $1`, [slug]);
+      const [hit] = await db.query<{ id: number }>(`SELECT id FROM public.posts WHERE slug = $1`, [slug]);
       if (!hit || hit.id === selfId) return slug;
     }
   }
