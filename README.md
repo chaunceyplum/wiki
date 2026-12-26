@@ -150,7 +150,7 @@ Opus 5.6 needs the account's Bedrock data retention mode set to `aws_review`, wh
 
 - **Client details come out first,** on the server: names in `BLOG_BLOCKED_TERMS`, links, emails, IDs and keys. You see the exact text and can cut more before it's sent. List short forms too ("Acme Corp, Acme"). Names that aren't listed aren't caught.
 - **Rewrite** works from the draft, not the page. **Copy for LinkedIn** copies it as plain text.
-- `BLOG_VOICE` describes you and how posts should sound. It's sent with each draft, so it's a setting and not in the code. The shared style rules are in `lib/voice.ts`.
+- `BLOG_VOICE` describes you and how posts should sound. It's sent with each draft, so it's a setting and not in the code. The shared style rules, and the ones aimed at reach, are in `lib/voice.ts`.
 - `BLOG_WRITER_MODEL` picks the model to start from. `us.anthropic.claude-opus-5-5` never uses Opus 5.6, and `moonshotai.kimi-k2.5` uses only Kimi.
 
 0. **Find a story (optional):** ask Claude to "go through my wiki pages that need a summary and add story ideas". They show under **Story ideas**, with what's been drafted and published.

@@ -7,7 +7,7 @@ import { numbersNotIn } from "./facts";
 import { Notes } from "./notes";
 import { blockedTerms, type Post, Posts } from "./posts";
 import { scrub } from "./scrub";
-import { authorVoice, VOICE } from "./voice";
+import { authorVoice, REACH, VOICE } from "./voice";
 import { Wiki, WikiError } from "./wiki";
 
 // Tried in this order, all in US regions while BEDROCK_REGION is one. One the account can't use is skipped.
@@ -158,17 +158,20 @@ const SYSTEM = `You write LinkedIn posts for a consultant who builds marketing t
 
 What makes a good post here:
 - One idea: a decision and its tradeoff, something that broke and why, or a before and after. Pick the most useful one in the notes and leave the rest out.
-- The first two lines carry it, because LinkedIn hides everything after them. Open with the specific problem or result, not a question or a scene-setter.
-- 150 to 300 words, in first person, in short paragraphs of one to three sentences with a blank line between them.
-- Lead with the business problem in words a marketer would follow, then how it was solved.
-- End on the lesson, or a real question to peers if there is one.
-- No hype, emoji, buzzwords, one-word dramatic lines, or "it's not X, it's Y".
+- The first two or three lines carry it, because LinkedIn hides everything after them.
+- 200 to 400 words when the notes support it, and shorter when they don't. Never pad. First person, in short paragraphs of one to three sentences with a blank line between them.
+- After the opening, give the business problem in words a marketer would follow, then how it was solved.
+- End on the lesson, or a question to peers only if the author would really want the answer.
+- No hype, emoji, buzzwords or one-word dramatic lines.
+
+Written to reach people:
+${REACH}
 
 Voice:
 ${VOICE}
 - If earlier posts are included, match how they sound over anything here.
 
-Plain text only in the body, since LinkedIn shows Markdown as symbols: no headings, bold, tables, code blocks or links. A short list with "- " is fine if it helps. At most three hashtags, on the last line.
+Plain text only in the body, since LinkedIn shows Markdown as symbols: no headings, bold, tables, code blocks or links. A short list with "- " is fine if it helps. No hashtags unless the request asks for them.
 
 Facts:
 - Claim only what the notes support. Never invent numbers, quotes, results, experiences or feelings. Where a missing detail or the author's own reaction would really help, ask for it: [TODO: how did it feel when the job failed again?]. Use at most two.

@@ -107,6 +107,15 @@ test("placeholders block publishing, and LinkedIn gets plain text", () => {
   );
 });
 
+test("posts are written for reach without inventing the moment they open on", () => {
+  const system = systemPrompt("");
+  assert.match(system, /under 40 characters/);
+  assert.match(system, /200 to 400 words/);
+  assert.match(system, /The moment has to be in the source.*\[TODO: .*Never make one up/);
+  assert.match(system, /No hashtags unless/);
+  assert.match(system, /Never invent numbers, quotes, results, experiences or feelings/);
+});
+
 test("the author's own description shapes the voice, and is only sent when set", async () => {
   const { db } = await setup();
   const systems: string[] = [];
