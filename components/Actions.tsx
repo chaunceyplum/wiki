@@ -89,9 +89,11 @@ export function RestoreButton({ slug, revisionId }: { slug: string; revisionId: 
   );
 }
 
+export const openPalette = () => window.dispatchEvent(new Event("wiki:open-palette"));
+
 export function SearchButton() {
   return (
-    <button className="search-trigger" onClick={() => window.dispatchEvent(new Event("wiki:open-palette"))}>
+    <button className="search-trigger" onClick={openPalette}>
       <span>Search or jump to…</span>
       <kbd>⌘K</kbd>
     </button>

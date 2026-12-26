@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Markdown } from "@/components/Markdown";
+import { PaneSwitch, type Pane } from "@/components/PaneSwitch";
 import { linkedInText, publicMarkdown, type Post, type Review } from "@/lib/posts";
 
 export function PostEditor({ post, review, writing }: { post: Post; review: Review; writing: boolean }) {
@@ -13,6 +14,7 @@ export function PostEditor({ post, review, writing }: { post: Post; review: Revi
   // The version this form started from, so saving can't silently replace a newer one from Claude or another tab.
   const [baseRevisionId, setBase] = useState(post.revision_id);
   const [confirmed, setConfirmed] = useState(false);
+  const [pane, setPane] = useState<Pane>("write");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
   const live = post.status === "published";
@@ -138,60 +140,65 @@ export function PostEditor({ post, review, writing }: { post: Post; review: Revi
         </label>
       )}
 
-      <div className="editor-panes split">
+      <PaneSwitch pane={pane} onChange={setPane} />
+      <div className="editor-panes split" data-pane={pane}>
         <textarea className="post-source" aria-label="Post body" value={form.body} onChange={set("body")} spellCheck />
         <div className="editor-preview">
           <Markdown source={publicMarkdown(form.body, [])} existing={[]} />
         </div>
       </div>
 
-      <div className="editor-footer">
-        <span className={`editor-message small ${message?.error ? "error" : "muted"}`} role="status">
-          {message?.text ?? (dirty ? "Unsaved changes" : "")}
-        </span>
-        <span className={`small ${length > 3000 ? "error" : "muted"}`}>{length.toLocaleString()} of LinkedIn&apos;s 3,000 characters</span>
-        <button className="btn-ghost" disabled={!form.body.trim()} onClick={copy}>
-          Copy for LinkedIn
-        </button>
-        {!live && (
-          <button
-            className="btn-ghost"
-            disabled={busy || dirty || !form.body.trim()}
-            title={dirty ? "Save first, so your changes are included" : "Rewrites this draft. The current version is kept."}
-            onClick={rewrite}
-          >
-            Rewrite
+      <div className="editor-footer post-footer">
+        <div className="editor-secondary">
+          <span className={`small ${length > 3000 ? "error" : "muted"}`}>{length.toLocaleString()} of LinkedIn&apos;s 3,000 characters</span>
+          <button className="btn-ghost" disabled={!form.body.trim()} onClick={copy}>
+            Copy for LinkedIn
           </button>
-        )}
-        {!live && (
-          <button
-            className="btn-ghost danger"
-            disabled={busy}
-            onClick={async () => {
-              if (confirm("Delete this draft?") && (await call("", "DELETE", undefined, "Deleted"))) router.push("/posts");
-            }}
-          >
-            Delete
+          {!live && (
+            <button
+              className="btn-ghost"
+              disabled={busy || dirty || !form.body.trim()}
+              title={dirty ? "Save first, so your changes are included" : "Rewrites this draft. The current version is kept."}
+              onClick={rewrite}
+            >
+              Rewrite
+            </button>
+          )}
+          {!live && (
+            <button
+              className="btn-ghost danger"
+              disabled={busy}
+              onClick={async () => {
+                if (confirm("Delete this draft?") && (await call("", "DELETE", undefined, "Deleted"))) router.push("/posts");
+              }}
+            >
+              Delete
+            </button>
+          )}
+          {live && (
+            <button className="btn-ghost" disabled={busy} onClick={() => call("/publish", "DELETE", undefined, "Back to draft")}>
+              Unpublish
+            </button>
+          )}
+        </div>
+        <div className="editor-main">
+          <span className={`editor-message small ${message?.error ? "error" : "muted"}`} role="status">
+            {message?.text ?? (dirty ? "Unsaved changes" : "")}
+          </span>
+          <button className={live ? "btn-primary" : "btn-ghost"} disabled={busy || !dirty} onClick={save}>
+            {live ? "Save to live post" : "Save draft"}
           </button>
-        )}
-        {live && (
-          <button className="btn-ghost" disabled={busy} onClick={() => call("/publish", "DELETE", undefined, "Back to draft")}>
-            Unpublish
-          </button>
-        )}
-        <button className={live ? "btn-primary" : "btn-ghost"} disabled={busy || !dirty} onClick={save}>
-          {live ? "Save to live post" : "Save draft"}
-        </button>
-        {!live && (
-          <button
-            className="btn-primary"
-            disabled={busy || dirty || blocked}
-            title={dirty ? "Save first, so the checks run on what you're publishing" : undefined}
-            onClick={() => call("/publish", "POST", { confirmedTerms }, "Published")}
-          >
-            Publish
-          </button>
-        )}
+          {!live && (
+            <button
+              className="btn-primary"
+              disabled={busy || dirty || blocked}
+              title={dirty ? "Save first, so the checks run on what you're publishing" : undefined}
+              onClick={() => call("/publish", "POST", { confirmedTerms }, "Published")}
+            >
+              Publish
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

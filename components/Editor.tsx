@@ -9,6 +9,7 @@ import { languages } from "@codemirror/language-data";
 import { autocompletion, type CompletionContext } from "@codemirror/autocomplete";
 import { EditorView, keymap } from "@codemirror/view";
 import { Markdown } from "./Markdown";
+import { PaneSwitch, type Pane } from "./PaneSwitch";
 import { slugify } from "@/lib/slug";
 
 // CodeMirror needs the DOM; skip it during server rendering.
@@ -38,6 +39,7 @@ export function Editor({ mode, slug, initial, pages }: EditorProps) {
   const [parentSlug, setParentSlug] = useState(initial.parentSlug ?? "");
   const [message, setMessage] = useState("");
   const [showPreview, setShowPreview] = useState(true);
+  const [pane, setPane] = useState<Pane>("write");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
@@ -204,14 +206,15 @@ export function Editor({ mode, slug, initial, pages }: EditorProps) {
 
       <div className="editor-toolbar">
         <span className="muted small">
-          Markdown · type <code>[[</code> to link a page · ⌘S to save
+          Markdown · type <code>[[</code> to link a page<span className="wide-only"> · ⌘S to save</span>
         </span>
-        <button className="btn-ghost" onClick={() => setShowPreview((v) => !v)}>
+        <PaneSwitch pane={pane} onChange={setPane} />
+        <button className="btn-ghost wide-only" onClick={() => setShowPreview((v) => !v)}>
           {showPreview ? "Hide preview" : "Show preview"}
         </button>
       </div>
 
-      <div className={`editor-panes${showPreview ? " split" : ""}`}>
+      <div className={`editor-panes${showPreview ? " split" : ""}`} data-pane={pane}>
         <div className="editor-source">
           <CodeMirror
             value={body}
@@ -222,7 +225,7 @@ export function Editor({ mode, slug, initial, pages }: EditorProps) {
             placeholder="Start writing…"
           />
         </div>
-        {showPreview && (
+        {(showPreview || pane === "preview") && (
           <div className="editor-preview">
             <Markdown source={preview} existing={existing} />
           </div>
