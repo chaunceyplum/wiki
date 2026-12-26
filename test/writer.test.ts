@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { pgliteDb } from "./pglite";
 import { isWriting, linkedInText, Posts, reviewPost } from "../lib/posts";
+import { numbersNotIn } from "../lib/facts";
 import { scrub } from "../lib/scrub";
 import { Notes } from "../lib/notes";
 import { Wiki } from "../lib/wiki";
@@ -122,13 +123,13 @@ test("models are tried in order, and only when the one before is unavailable", a
   const server = createServer((req, res) => {
     let body = "";
     req.on("data", (d) => (body += d)).on("end", () => {
-      const model = req.url!.match(/claude-([a-z]+-\d-\d)/)![1];
+      const model = req.url!.includes("kimi") ? "kimi" : req.url!.match(/claude-([a-z]+-\d-\d)/)![1];
       calls.push({ model, body });
       res.statusCode = status[model] ?? 200;
       res.setHeader("content-type", "application/json");
       const text = JSON.stringify({ title: "t", summary: "", tags: [], body: "b" });
       const error = { message: res.statusCode === 400 && model === "opus-5-6" ? "data retention mode not allowed" : `no ${res.statusCode}` };
-      res.end(JSON.stringify(res.statusCode === 200 ? { type: "message", stop_reason: "end_turn", content: [{ type: "text", text }] } : error));
+      res.end(JSON.stringify(res.statusCode === 200 && model === "kimi" ? { stopReason: "end_turn", output: { message: { content: [{ text }] } } } : res.statusCode === 200 ? { type: "message", stop_reason: "end_turn", content: [{ type: "text", text }] } : error));
     });
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -143,12 +144,16 @@ test("models are tried in order, and only when the one before is unavailable", a
     assert.deepEqual(await run({}), ["Claude Opus 5.6", "opus-5-6"]);
     assert.deepEqual(await run({ "opus-5-6": 400 }), ["Claude Opus 5.5", "opus-5-6,opus-5-5"], "blocked by data retention");
     assert.deepEqual(await run({ "opus-5-6": 403, "opus-5-5": 429 }), ["Claude Sonnet 5.6", "opus-5-6,opus-5-5,sonnet-5-6"]);
-    assert.deepEqual(await run({ "opus-5-6": 403, "opus-5-5": 503, "sonnet-5-6": 404 }), ["Claude Haiku 5.5", "opus-5-6,opus-5-5,sonnet-5-6,haiku-5-5"]);
-    assert.equal(new Set(calls.map((c) => c.body)).size, 1, "all get the same text");
+    const claudeSent = calls[0].body;
+    const blocked = { "opus-5-6": 403, "opus-5-5": 503, "sonnet-5-6": 404 };
+    assert.deepEqual(await run(blocked), ["Kimi K2.5", "opus-5-6,opus-5-5,sonnet-5-6,kimi,kimi"], "Kimi writes, then checks");
+    assert.equal(calls[0].body, claudeSent);
+    assert.match(calls[4].body, /strict fact-checker/);
+    assert.deepEqual(await run({}, "moonshotai.kimi-k2.5"), ["Kimi K2.5", "kimi,kimi"], "Kimi only");
     assert.deepEqual(await run({}, "us.anthropic.claude-opus-5-5"), ["Claude Opus 5.5", "opus-5-5"], "never tries 5.6");
     await assert.rejects(run({ "opus-5-6": 403, "opus-5-5": 400 }), /no 400/);
     assert.equal(calls.length, 2, "a bad request stops there");
-    await assert.rejects(run({ "opus-5-6": 403, "opus-5-5": 403, "sonnet-5-6": 403, "haiku-5-5": 403 }), /Opus 5\.6: .*no 403.*Haiku 5\.5: .*no 403/);
+    await assert.rejects(run({ "opus-5-6": 403, "opus-5-5": 403, "sonnet-5-6": 403, kimi: 403 }), /Opus 5\.6: .*no 403.*Kimi K2\.5: .*no 403/);
   } finally {
     delete process.env.ANTHROPIC_BEDROCK_BASE_URL;
     server.close();
@@ -158,7 +163,7 @@ test("models are tried in order, and only when the one before is unavailable", a
 test("model names and a model outside the list", () => {
   assert.equal(modelName("us.anthropic.claude-sonnet-5"), "Claude Sonnet 5");
   assert.equal(modelName("us.anthropic.claude-haiku-4-5-20251001-v1:0"), "Claude Haiku 4.5");
-  assert.deepEqual(modelOrder("us.anthropic.claude-sonnet-5"), ["us.anthropic.claude-sonnet-5", "us.anthropic.claude-haiku-5-5"]);
+  assert.deepEqual(modelOrder("us.anthropic.claude-sonnet-5"), ["us.anthropic.claude-sonnet-5", "moonshotai.kimi-k2.5"]);
 });
 
 test("history says which model wrote a version", async () => {
@@ -169,4 +174,22 @@ test("history says which model wrote a version", async () => {
   assert.equal((await posts.revisions(id))[0].author, "Claude Sonnet 5.6");
   await posts.update(id, { body: "mine" });
   assert.equal((await posts.revisions(id))[0].author, "you");
+});
+
+test("numbers that aren't in the notes are found, and ordinary wording isn't", () => {
+  const notes = "4 workers timed out at 30s. 1,200 rows. S3 and K2.5. Ran for three weeks.";
+  assert.deepEqual(numbersNotIn("Four workers, 30 seconds, 1200 rows, 3 weeks, S3, one of them, two systems, a couple of ideas", notes), []);
+  assert.deepEqual(numbersNotIn("about 3% of the 5,000, after five minutes, a few million rows, thousands of people", "30s"), [
+    "3%", "5,000", "five minutes", "a few million", "thousands of",
+  ]);
+});
+
+test("a made-up number blocks publishing until it's dealt with", async () => {
+  const { db, posts } = await setup();
+  const model: Model = async () => ({ title: "t", summary: "", tags: [], body: "It hit 3% of 40 sends." });
+  const { id, run } = await new Writer(db, model, TERMS, "").start({ page: "acme-queue", source: "40 sends" });
+  await run();
+  const p = await posts.get(id);
+  assert.match(p.body, /\[TODO: check or remove, not in your notes: 3%\]/);
+  assert.match(reviewPost(p, []).blockers[0], /TODO/);
 });

@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@anthropic-ai/bedrock-sdk": "^1.4.2",
+    "@aws-sdk/client-bedrock-runtime": "^3.1197.0",
     "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/lang-markdown": "^6.5.3",
     "@codemirror/language-data": "^6.5.2",

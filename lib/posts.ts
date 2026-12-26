@@ -22,8 +22,8 @@ export interface SaveOptions {
   draftOnly?: boolean;
 }
 
-/** With the model's name when the Draft post button wrote it. */
-export type PostAuthor = "you" | "Claude" | `Claude ${string}`;
+/** "you", "Claude" from a chat, or the model's name when the Draft post button wrote it. */
+export type PostAuthor = string;
 
 export interface PostRevision {
   id: number;

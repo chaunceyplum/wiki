@@ -21,9 +21,9 @@ export default async function PostPage({ params }: { params: Promise<{ id: strin
   return (
     <>
       {/* A new key when writing ends, so the editor starts again with the new text. */}
-      {!writing && post.status === "draft" && revisions[0]?.author.startsWith("Claude Haiku") && (
+      {!writing && post.status === "draft" && revisions[0]?.author.startsWith("Kimi") && (
         <div className="editor">
-          <p className="notice">The larger models weren&apos;t available, so Claude Haiku wrote this. Try Rewrite later for a stronger version.</p>
+          <p className="notice">Kimi K2.5 wrote this, because Claude wasn&apos;t available. It can add details that weren&apos;t in your notes, so check each fact before you publish.</p>
         </div>
       )}
       <PostEditor key={`${post.id}-${writing}`} post={post} review={reviewPost(post)} writing={writing} />

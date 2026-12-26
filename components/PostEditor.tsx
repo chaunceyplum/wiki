@@ -157,7 +157,7 @@ export function PostEditor({ post, review, writing }: { post: Post; review: Revi
           <button
             className="btn-ghost"
             disabled={busy || dirty || !form.body.trim()}
-            title={dirty ? "Save first, so your changes are included" : "Claude rewrites this draft. The current version is kept."}
+            title={dirty ? "Save first, so your changes are included" : "Rewrites this draft. The current version is kept."}
             onClick={rewrite}
           >
             Rewrite
