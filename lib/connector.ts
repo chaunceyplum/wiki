@@ -13,6 +13,7 @@ import { Notes, type PageNote } from "./notes";
 import { type Post, type PostInput, Posts, reviewPost } from "./posts";
 import { normalizeTags, slugify } from "./slug";
 import { Wiki, WikiError } from "./wiki";
+import { VOICE } from "./voice";
 
 const DEFAULT_PROJECT = "Claude Chats";
 const PAGE_CHARS = 60_000;
@@ -301,7 +302,8 @@ export function createConnector(db: Db, base: string, embedder: Embedder | null 
       description:
         "Add a blog post draft for the user to review. It stays private until they publish it themselves. Read the source " +
         "pages first and claim only what they support; mark missing details as [TODO: ...]. Unless the user says " +
-        "otherwise, leave out client, employer and colleague names, and internal URLs, account names and metrics.",
+        "otherwise, leave out client, employer and colleague names, and internal URLs, account names and metrics.\n\nVoice:\n" +
+        VOICE,
       inputSchema: {
         title: z.string().min(1).max(150),
         ...draftFields,

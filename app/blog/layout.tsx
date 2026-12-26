@@ -7,7 +7,8 @@ export const dynamic = "force-dynamic";
 export async function generateMetadata(): Promise<Metadata> {
   return {
     metadataBase: new URL(blogUrl()),
-    title: { default: blogTitle(), template: `%s · ${blogTitle()}` },
+    // absolute, so the wiki's own title isn't added to it.
+    title: { absolute: blogTitle(), template: `%s · ${blogTitle()}` },
     alternates: { types: { "application/rss+xml": `${blogUrl()}/rss.xml` } },
   };
 }

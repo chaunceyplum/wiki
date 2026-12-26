@@ -146,6 +146,7 @@ Claude does the writing: in a chat, in Claude Code, or from the **Draft post** b
 
 - **Client details come out first,** on the server: names in `BLOG_BLOCKED_TERMS`, links, emails, IDs and keys. You see the exact text and can cut more before it's sent. List short forms too ("Acme Corp, Acme"). Names that aren't listed aren't caught.
 - **Rewrite** works from the draft, not the page. **Copy for LinkedIn** copies it as plain text.
+- `BLOG_VOICE` describes you and how posts should sound. It's sent with each draft, so it's a setting and not in the code. The shared style rules are in `lib/voice.ts`.
 - `BLOG_WRITER_MODEL` picks another Claude model on Bedrock.
 
 0. **Find a story (optional):** ask Claude to "go through my wiki pages that need a summary and add story ideas". They show under **Story ideas**, with what's been drafted and published.
@@ -168,7 +169,7 @@ sed 's/WIKI_HOST/wiki.example.com/' /path/to/wiki/portfolio/blog.patch | git app
 | | |
 |---|---|
 | `npm run dev` | Dev server |
-| `npm test` | Data-layer and markdown tests on PGlite, and the sync hooks against a stand-in server (65 tests) |
+| `npm test` | Data-layer and markdown tests on PGlite, and the sync hooks against a stand-in server (66 tests) |
 | `npm run typecheck` | TypeScript |
 | `npm run build && npm start` | Production build (`output: "standalone"`). `npm start` reads env vars from the environment, not from `.env.local` |
 | `npm run db:migrate` | Apply `db/schema.sql` (idempotent) and seed if empty |

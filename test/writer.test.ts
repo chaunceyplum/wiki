@@ -5,7 +5,7 @@ import { isWriting, linkedInText, Posts, reviewPost } from "../lib/posts";
 import { scrub } from "../lib/scrub";
 import { Notes } from "../lib/notes";
 import { Wiki } from "../lib/wiki";
-import { type Model, Writer } from "../lib/writer";
+import { type Model, systemPrompt, Writer } from "../lib/writer";
 
 const TERMS = ["Acme Corp", "Acme", "Sky"];
 const setup = async (terms: string[] | null = TERMS) => {
@@ -102,4 +102,14 @@ test("placeholders block publishing, and LinkedIn gets plain text", () => {
     linkedInText("## Head\n\n**Bold** `code` [[Page|label]] [site](https://x.test)\n\n\n\n- one\n\n#data"),
     "Head\n\nBold code label site (https://x.test)\n\n- one\n\n#data",
   );
+});
+
+test("the author's own description shapes the voice, and is only sent when set", async () => {
+  const { db } = await setup();
+  const systems: string[] = [];
+  const model: Model = async (system) => (systems.push(system), { title: "t", summary: "", tags: [], body: "b" });
+  await (await new Writer(db, model, TERMS, "Dry humour, from Leeds").start({ page: "acme-queue", source: "x" })).run();
+  assert.match(systems[0], /<author>\nDry humour, from Leeds\n<\/author>/);
+  assert.match(systems[0], /properly technical/);
+  assert.ok(!systemPrompt("").includes("<author>"));
 });
