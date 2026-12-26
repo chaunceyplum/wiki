@@ -95,6 +95,9 @@ CREATE TABLE IF NOT EXISTS public.posts (
   created_at    timestamptz NOT NULL DEFAULT now(),
   updated_at    timestamptz NOT NULL DEFAULT now()
 );
+-- Set while Claude is writing the post, and why the last attempt failed.
+ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS writing_since timestamptz;
+ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS writing_error text;
 CREATE INDEX IF NOT EXISTS posts_public_idx ON public.posts (published_at DESC) WHERE status = 'published';
 
 -- Every saved version of a post, so a revision by Claude (or you) can be undone.

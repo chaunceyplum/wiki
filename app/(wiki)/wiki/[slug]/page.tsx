@@ -1,7 +1,8 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { getArtifacts, getNotes, getWiki } from "@/lib/server";
-import { ArtifactPanel, DraftPostButton } from "@/components/ArtifactPanel";
+import { ArtifactPanel } from "@/components/ArtifactPanel";
+import { DraftPostButton } from "@/components/DraftPost";
 import { Markdown } from "@/components/Markdown";
 import { DeleteButton, EditShortcut } from "@/components/Actions";
 import { timeAgo, titleFromSlug } from "@/lib/format";

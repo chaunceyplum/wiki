@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { getNotes } from "@/lib/server";
-import { DraftPostButton } from "@/components/ArtifactPanel";
+import { DraftPostButton } from "@/components/DraftPost";
 import { DismissIdeasButton } from "@/components/Actions";
 
 export const dynamic = "force-dynamic";
