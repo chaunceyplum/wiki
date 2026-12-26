@@ -4,18 +4,35 @@ import { AnthropicBedrock } from "@anthropic-ai/bedrock-sdk";
 import { z } from "zod";
 import type { Db } from "./db";
 import { Notes } from "./notes";
-import { BACKUP_AUTHOR, blockedTerms, type Post, Posts } from "./posts";
+import { blockedTerms, type Post, Posts } from "./posts";
 import { scrub } from "./scrub";
 import { authorVoice, VOICE } from "./voice";
 import { Wiki, WikiError } from "./wiki";
 
-// Runs in the US only, and unlike Opus 5.6 doesn't require letting AWS keep and review prompts.
-const MODEL = "us.anthropic.claude-opus-5-5";
-/** Smaller and weaker, so it only writes when the first model can't. */
-const BACKUP = "us.anthropic.claude-haiku-5-5";
+// Tried in this order, all in US regions. One the account can't use is skipped.
+const MODELS = [
+  // AWS keeps its prompts for up to 30 days and may review them, so it's refused until the account opts in to that.
+  "us.anthropic.claude-opus-5-6",
+  "us.anthropic.claude-opus-5-5",
+  "us.anthropic.claude-sonnet-5-6",
+  "us.anthropic.claude-haiku-5-5", // the smallest and quickest, so it's the last resort
+];
+
+/** BLOG_WRITER_MODEL picks where to start. A model that isn't in the list gets the last one as its backup. */
+export function modelOrder(first = process.env.BLOG_WRITER_MODEL?.trim()): string[] {
+  if (!first) return MODELS;
+  const i = MODELS.indexOf(first);
+  return i >= 0 ? MODELS.slice(i) : [first, MODELS[MODELS.length - 1]];
+}
+
+/** "us.anthropic.claude-opus-5-6" as "Claude Opus 5.6". */
+export function modelName(id: string): `Claude ${string}` {
+  const m = id.match(/claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)/);
+  return m ? `Claude ${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}` : `Claude (${id})`;
+}
 
 const Draft = z.object({ title: z.string().min(1), summary: z.string(), tags: z.array(z.string()), body: z.string().min(1) });
-export type Written = z.infer<typeof Draft> & { backup?: boolean };
+export type Written = z.infer<typeof Draft> & { by?: `Claude ${string}` };
 /** Sends one prompt to a model. Swapped for a stand-in by the tests. */
 export type Model = (system: string, user: string) => Promise<Written>;
 
@@ -27,29 +44,34 @@ const SCHEMA = {
   additionalProperties: false,
 };
 
-// The routes that write allow 60 seconds in all, so the backup gets whatever the first model leaves.
+// The routes that write allow 60 seconds in all. The last model always has some of it left.
 const TOTAL_MS = 55_000;
-const FIRST_MS = 40_000;
+const LAST_MS = 15_000;
 
-/** Whether another model could succeed: this one is blocked, missing, busy, down or too slow. A bad request would fail on both. */
+const timedOut = (err: unknown) => err instanceof Error && /^APIConnection/.test(err.constructor.name);
+
+/** Whether another model could succeed: this one is blocked, missing, busy, down or too slow. A bad request would fail on them all. */
 function unavailable(err: unknown): boolean {
   if (!(err instanceof Error) || err instanceof WikiError) return false;
-  if (/^APIConnection/.test(err.constructor.name)) return true;
+  if (timedOut(err)) return true;
   const status = (err as { status?: unknown }).status;
-  return typeof status === "number" && (status === 403 || status === 404 || status === 408 || status === 429 || status >= 500);
+  if (typeof status !== "number") return false;
+  // The 5.6 models can answer 400 for the account's data retention setting, or when their own output didn't fit the format.
+  if (status === 400) return /retention|schema_enforcement/i.test(err.message);
+  return status === 403 || status === 404 || status === 408 || status === 429 || status >= 500;
 }
 
 export function bedrockModel(
   apiKey = process.env.BEDROCK_API_KEY?.trim(),
   awsRegion = process.env.BEDROCK_REGION?.trim() || "us-east-1",
-  model = process.env.BLOG_WRITER_MODEL?.trim() || MODEL,
+  models = modelOrder(),
 ): Model | null {
   if (!apiKey) return null;
   const client = new AnthropicBedrock({ apiKey, awsRegion, maxRetries: 0 });
-  const ask = async (id: string, system: string, user: string, timeout: number): Promise<Written> => {
+  const ask = async (model: string, system: string, user: string, timeout: number): Promise<Written> => {
     const res = await client.messages.create(
       {
-        model: id,
+        model,
         max_tokens: 16_000,
         system,
         messages: [{ role: "user", content: user }],
@@ -59,20 +81,22 @@ export function bedrockModel(
     );
     if (res.stop_reason === "refusal") throw new WikiError(400, "The model declined to write about this page");
     if (res.stop_reason !== "end_turn") throw new WikiError(400, `The model stopped early (${res.stop_reason})`);
-    return Draft.parse(JSON.parse(res.content.map((b) => (b.type === "text" ? b.text : "")).join("")));
+    return { ...Draft.parse(JSON.parse(res.content.map((b) => (b.type === "text" ? b.text : "")).join(""))), by: modelName(model) };
   };
   return async (system, user) => {
-    const started = Date.now();
-    try {
-      return await ask(model, system, user, model === BACKUP ? TOTAL_MS : FIRST_MS);
-    } catch (err) {
-      if (model === BACKUP || !unavailable(err)) throw err;
-      const why = (err as Error).message.slice(0, 180);
-      console.error(`${model} was unavailable, so trying ${BACKUP}:`, why);
+    const deadline = Date.now() + TOTAL_MS;
+    const failed: string[] = [];
+    for (let i = 0; ; ) {
+      const last = i === models.length - 1;
       try {
-        return { ...(await ask(BACKUP, system, user, TOTAL_MS - (Date.now() - started))), backup: true };
-      } catch (second) {
-        throw new Error(`${why} The backup model failed too: ${(second as Error).message.slice(0, 180)}`);
+        return await ask(models[i], system, user, deadline - Date.now() - (last ? 0 : LAST_MS));
+      } catch (err) {
+        if (!unavailable(err)) throw err;
+        failed.push(`${modelName(models[i])}: ${(err as Error).message.slice(0, 130)}`);
+        console.error("Writing model unavailable:", failed[failed.length - 1]);
+        if (last) throw new Error(failed.join(" | "));
+        // After a slow one there's only time for the quickest.
+        i = timedOut(err) ? models.length - 1 : i + 1;
       }
     }
   };
@@ -183,16 +207,16 @@ export class Writer {
     return async () => {
       let error: string | null = null;
       try {
-        const { title, summary, tags, body, backup } = await write();
+        const { title, summary, tags, body, by } = await write();
         await this.posts.update(post.id, { title, summary, tags: tags.slice(0, 4), body: `${body.trim()}\n` }, {
-          baseRevisionId: post.revision_id, author: backup ? BACKUP_AUTHOR : "Claude", draftOnly: true,
+          baseRevisionId: post.revision_id, author: by ?? "Claude", draftOnly: true,
         });
       } catch (err) {
         console.error("Writing a draft failed:", err instanceof Error ? err.message : err);
         error =
           err instanceof WikiError
             ? err.data?.currentRevisionId ? "You changed the draft while it was being written, so yours was kept." : err.message
-            : `The draft couldn't be written: ${(err instanceof Error ? err.message : String(err)).slice(0, 420)}`;
+            : `The draft couldn't be written: ${(err instanceof Error ? err.message : String(err)).slice(0, 700)}`;
       }
       await this.posts.setWriting(post.id, error);
     };
