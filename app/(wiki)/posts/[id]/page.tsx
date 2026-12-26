@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getPosts } from "@/lib/server";
-import { BACKUP_AUTHOR, isWriting, reviewPost } from "@/lib/posts";
+import { isWriting, reviewPost } from "@/lib/posts";
 import { WikiError } from "@/lib/wiki";
 import { PostEditor } from "@/components/PostEditor";
 import { PostHistory } from "@/components/PostHistory";
@@ -21,9 +21,9 @@ export default async function PostPage({ params }: { params: Promise<{ id: strin
   return (
     <>
       {/* A new key when writing ends, so the editor starts again with the new text. */}
-      {!writing && post.status === "draft" && revisions[0]?.author === BACKUP_AUTHOR && (
+      {!writing && post.status === "draft" && revisions[0]?.author.startsWith("Claude Haiku") && (
         <div className="editor">
-          <p className="notice">Your main writing model wasn&apos;t available, so the backup, Claude Haiku, wrote this. Try Rewrite later for a stronger version.</p>
+          <p className="notice">The larger models weren&apos;t available, so Claude Haiku wrote this. Try Rewrite later for a stronger version.</p>
         </div>
       )}
       <PostEditor key={`${post.id}-${writing}`} post={post} review={reviewPost(post)} writing={writing} />

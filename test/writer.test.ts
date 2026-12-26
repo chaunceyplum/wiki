@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { pgliteDb } from "./pglite";
-import { BACKUP_AUTHOR, isWriting, linkedInText, Posts, reviewPost } from "../lib/posts";
+import { isWriting, linkedInText, Posts, reviewPost } from "../lib/posts";
 import { scrub } from "../lib/scrub";
 import { Notes } from "../lib/notes";
 import { Wiki } from "../lib/wiki";
-import { bedrockModel, type Model, systemPrompt, Writer } from "../lib/writer";
+import { bedrockModel, type Model, modelName, modelOrder, systemPrompt, Writer } from "../lib/writer";
 
 const TERMS = ["Acme Corp", "Acme", "Sky"];
 const setup = async (terms: string[] | null = TERMS) => {
@@ -116,49 +116,57 @@ test("the author's own description shapes the voice, and is only sent when set",
   assert.ok(!systemPrompt("").includes("<author>"));
 });
 
-test("the backup model steps in only when the first one is unavailable", async () => {
-  const calls: { url: string; body: string }[] = [];
-  let opus = 403;
-  let haiku = 200;
+test("models are tried in order, and only when the one before is unavailable", async () => {
+  const calls: { model: string; body: string }[] = [];
+  let status: Record<string, number> = {};
   const server = createServer((req, res) => {
     let body = "";
     req.on("data", (d) => (body += d)).on("end", () => {
-      calls.push({ url: req.url!, body });
-      res.statusCode = req.url!.includes("opus") ? opus : haiku;
+      const model = req.url!.match(/claude-([a-z]+-\d-\d)/)![1];
+      calls.push({ model, body });
+      res.statusCode = status[model] ?? 200;
       res.setHeader("content-type", "application/json");
       const text = JSON.stringify({ title: "t", summary: "", tags: [], body: "b" });
-      res.end(JSON.stringify(res.statusCode === 200 ? { type: "message", stop_reason: "end_turn", content: [{ type: "text", text }] } : { message: `no ${res.statusCode}` }));
+      const error = { message: res.statusCode === 400 && model === "opus-5-6" ? "data retention mode not allowed" : `no ${res.statusCode}` };
+      res.end(JSON.stringify(res.statusCode === 200 ? { type: "message", stop_reason: "end_turn", content: [{ type: "text", text }] } : error));
     });
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   process.env.ANTHROPIC_BEDROCK_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  try {
-    const model = bedrockModel("fake", "us-east-1", "us.anthropic.claude-opus-5-5")!;
-    for (opus of [403, 429, 503]) assert.equal((await model("s", "u")).backup, true, String(opus));
-    assert.deepEqual(calls.slice(0, 2).map((c) => c.url.match(/opus|haiku/)![0]), ["opus", "haiku"]);
-    assert.equal(calls[0].body, calls[1].body, "both get the same text");
-
+  const run = async (s: Record<string, number>, first?: string) => {
+    status = s;
     calls.length = 0;
-    opus = 200;
-    assert.equal((await model("s", "u")).backup, undefined);
-    opus = 400;
-    await assert.rejects(model("s", "u"), /no 400/);
-    assert.equal(calls.length, 2, "neither tried the backup");
-
-    opus = haiku = 403;
-    await assert.rejects(model("s", "u"), /no 403.*backup model failed too.*no 403/);
+    const by = (await bedrockModel("fake", "us-east-1", modelOrder(first))!("s", "u")).by;
+    return [by, calls.map((c) => c.model).join()];
+  };
+  try {
+    assert.deepEqual(await run({}), ["Claude Opus 5.6", "opus-5-6"]);
+    assert.deepEqual(await run({ "opus-5-6": 400 }), ["Claude Opus 5.5", "opus-5-6,opus-5-5"], "blocked by data retention");
+    assert.deepEqual(await run({ "opus-5-6": 403, "opus-5-5": 429 }), ["Claude Sonnet 5.6", "opus-5-6,opus-5-5,sonnet-5-6"]);
+    assert.deepEqual(await run({ "opus-5-6": 403, "opus-5-5": 503, "sonnet-5-6": 404 }), ["Claude Haiku 5.5", "opus-5-6,opus-5-5,sonnet-5-6,haiku-5-5"]);
+    assert.equal(new Set(calls.map((c) => c.body)).size, 1, "all get the same text");
+    assert.deepEqual(await run({}, "us.anthropic.claude-opus-5-5"), ["Claude Opus 5.5", "opus-5-5"], "never tries 5.6");
+    await assert.rejects(run({ "opus-5-6": 403, "opus-5-5": 400 }), /no 400/);
+    assert.equal(calls.length, 2, "a bad request stops there");
+    await assert.rejects(run({ "opus-5-6": 403, "opus-5-5": 403, "sonnet-5-6": 403, "haiku-5-5": 403 }), /Opus 5\.6: .*no 403.*Haiku 5\.5: .*no 403/);
   } finally {
     delete process.env.ANTHROPIC_BEDROCK_BASE_URL;
     server.close();
   }
 });
 
-test("history says when the backup wrote a version", async () => {
+test("model names and a model outside the list", () => {
+  assert.equal(modelName("us.anthropic.claude-sonnet-5"), "Claude Sonnet 5");
+  assert.equal(modelName("us.anthropic.claude-haiku-4-5-20251001-v1:0"), "Claude Haiku 4.5");
+  assert.deepEqual(modelOrder("us.anthropic.claude-sonnet-5"), ["us.anthropic.claude-sonnet-5", "us.anthropic.claude-haiku-5-5"]);
+});
+
+test("history says which model wrote a version", async () => {
   const { db, posts } = await setup();
-  const model: Model = async () => ({ title: "t", summary: "", tags: [], body: "b", backup: true });
+  const model: Model = async () => ({ title: "t", summary: "", tags: [], body: "b", by: "Claude Sonnet 5.6" });
   const { id, run } = await new Writer(db, model, TERMS, "").start({ page: "acme-queue", source: "x" });
   await run();
-  assert.equal((await posts.revisions(id))[0].author, BACKUP_AUTHOR);
+  assert.equal((await posts.revisions(id))[0].author, "Claude Sonnet 5.6");
   await posts.update(id, { body: "mine" });
   assert.equal((await posts.revisions(id))[0].author, "you");
 });

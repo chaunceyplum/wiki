@@ -22,9 +22,8 @@ export interface SaveOptions {
   draftOnly?: boolean;
 }
 
-/** Saved as the author when the backup model wrote a version. */
-export const BACKUP_AUTHOR = "Claude Haiku (backup)";
-export type PostAuthor = "you" | "Claude" | typeof BACKUP_AUTHOR;
+/** With the model's name when the Draft post button wrote it. */
+export type PostAuthor = "you" | "Claude" | `Claude ${string}`;
 
 export interface PostRevision {
   id: number;
