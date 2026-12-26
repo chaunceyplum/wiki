@@ -53,29 +53,3 @@ export function ArtifactPanel({ artifact }: { artifact: ArtifactSummary }) {
     </>
   );
 }
-
-export function DraftPostButton({ slug }: { slug: string }) {
-  const router = useRouter();
-  const [busy, setBusy] = useState(false);
-  return (
-    <button
-      className="btn-ghost"
-      disabled={busy}
-      onClick={async () => {
-        setBusy(true);
-        const res = await fetch("/api/posts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ page: slug }),
-        });
-        if (res.ok) router.push(`/posts/${(await res.json()).id}`);
-        else {
-          setBusy(false);
-          alert("Couldn't create the draft");
-        }
-      }}
-    >
-      Draft post
-    </button>
-  );
-}

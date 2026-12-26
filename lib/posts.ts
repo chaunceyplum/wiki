@@ -48,7 +48,25 @@ export interface Post {
   updated_at: Date;
   /** The latest saved version. */
   revision_id: number;
+  writing_since: Date | null;
+  writing_error: string | null;
 }
+
+/** Writing takes well under a minute, so after this long it was cut off. */
+const WRITING_LIMIT_MS = 2 * 60_000;
+export const isWriting = (p: Pick<Post, "writing_since">) =>
+  p.writing_since != null && Date.now() - new Date(p.writing_since).getTime() < WRITING_LIMIT_MS;
+
+/** The text to paste into LinkedIn, which shows Markdown as symbols. */
+export const linkedInText = (body: string) =>
+  publicMarkdown(body, [])
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/!?\[([^\]\n]*)\]\((https?:[^)\s]+)\)/g, "$1 ($2)")
+    .replace(/(\*\*|__)(?=\S)(.+?)\1/g, "$2")
+    .replace(/`([^`\n]+)`/g, "$1")
+    .replace(/\\([\\*_[\]#`-])/g, "$1")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 
 /** revision_id is computed, so it's selected along with the row. */
 const COLUMNS = `*, (SELECT max(r.id) FROM public.post_revisions r WHERE r.post_id = posts.id) AS revision_id`;
@@ -71,6 +89,8 @@ export function reviewPost(p: Pick<Post, "title" | "summary" | "body" | "tags" |
   const blockers = findSecrets(text).map((s) => `Looks like it contains a secret: ${s}`);
   if (!p.body.trim()) blockers.push("The post is empty");
   if (terms === null) blockers.push("BLOG_BLOCKED_TERMS isn't set. List the client names to check for, or set it to none.");
+  const marker = text.match(/\[(?:TODO\b[^\]\n]*|client|link|email|id)\]/i)?.[0];
+  if (marker) blockers.push(`Still has a placeholder to fill in: ${marker}`);
   const hits = (terms ?? []).filter((t) => {
     // Any run of punctuation matches a space, so "Acme Corp" also catches acme-corp and acme_corp.
     const words = t.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -162,6 +182,20 @@ export class Posts {
       const changed = next.title !== p.title || next.summary !== p.summary || next.body !== p.body || next.tags.join() !== p.tags.join();
       return changed ? this.addRevision(saved, opts.author ?? "you", db) : { ...saved, revision_id: p.revision_id };
     });
+  }
+
+  /** Marks a draft as being written, or with an error (or null), as finished. */
+  async setWriting(id: number, error?: string | null): Promise<void> {
+    if (error !== undefined) {
+      await this.db.query(`UPDATE public.posts SET writing_since = NULL, writing_error = $2 WHERE id = $1`, [id, error]);
+      return;
+    }
+    const [started] = await this.db.query(
+      `UPDATE public.posts SET writing_since = now(), writing_error = NULL
+       WHERE id = $1 AND (writing_since IS NULL OR writing_since < now() - $2 * interval '1 millisecond') RETURNING id`,
+      [id, WRITING_LIMIT_MS],
+    );
+    if (!started) throw new WikiError(409, "This draft is already being written");
   }
 
   async revisions(id: number): Promise<PostRevision[]> {

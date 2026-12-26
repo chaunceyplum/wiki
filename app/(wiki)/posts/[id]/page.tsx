@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getPosts } from "@/lib/server";
-import { reviewPost } from "@/lib/posts";
+import { isWriting, reviewPost } from "@/lib/posts";
 import { WikiError } from "@/lib/wiki";
 import { PostEditor } from "@/components/PostEditor";
 import { PostHistory } from "@/components/PostHistory";
@@ -17,9 +17,11 @@ export default async function PostPage({ params }: { params: Promise<{ id: strin
       throw e;
     });
   const revisions = await getPosts().revisions(post.id);
+  const writing = isWriting(post);
   return (
     <>
-      <PostEditor key={post.id} post={post} review={reviewPost(post)} />
+      {/* A new key when writing ends, so the editor starts again with the new text. */}
+      <PostEditor key={`${post.id}-${writing}`} post={post} review={reviewPost(post)} writing={writing} />
       {revisions.length > 1 && <PostHistory postId={post.id} revisions={revisions} />}
       {post.source_slugs.length > 0 && (
         <p className="editor muted small">

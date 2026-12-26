@@ -9,6 +9,7 @@ import { OAuth } from "./oauth";
 import { Posts } from "./posts";
 import { hybridSearch, Vectors } from "./vectors";
 import { Wiki, WikiError } from "./wiki";
+import { bedrockModel, Writer } from "./writer";
 
 export function getWiki(): Wiki {
   return new Wiki(pgDb(getPool()));
@@ -18,6 +19,7 @@ export const getArtifacts = () => new Artifacts(pgDb(getPool()));
 export const getConversations = () => new Conversations(pgDb(getPool()));
 export const getNotes = () => new Notes(pgDb(getPool()));
 export const getOAuth = () => new OAuth(pgDb(getPool()));
+export const getWriter = () => new Writer(pgDb(getPool()), bedrockModel());
 export const getPosts = () => new Posts(pgDb(getPool()));
 
 export const searchWiki = (query: string) => hybridSearch(pgDb(getPool()), bedrockEmbedder(), query);

@@ -327,3 +327,10 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; padding: 0 1
 .page-summary { margin: -8px 0 24px; color: var(--muted); }
 .post-history { margin: 24px 0; font-size: 14px; }
 .post-history pre { white-space: pre-wrap; max-height: 50vh; overflow-y: auto; }
+.draft-dialog { width: min(760px, 94vw); max-height: 90vh; padding: 24px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); }
+.draft-dialog::backdrop { background: rgb(0 0 0 / .28); }
+.draft-dialog h2 { margin: 0 0 16px; font-size: 20px; }
+.draft-dialog label { display: block; margin-bottom: 14px; font-size: 14px; }
+.draft-dialog input, .draft-dialog textarea { width: 100%; margin-top: 6px; }
+.draft-dialog .post-source { min-height: 34vh; }
+.dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }

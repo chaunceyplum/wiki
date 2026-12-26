@@ -4,9 +4,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Markdown } from "@/components/Markdown";
-import { publicMarkdown, type Post, type Review } from "@/lib/posts";
+import { linkedInText, publicMarkdown, type Post, type Review } from "@/lib/posts";
 
-export function PostEditor({ post, review }: { post: Post; review: Review }) {
+export function PostEditor({ post, review, writing }: { post: Post; review: Review; writing: boolean }) {
   const router = useRouter();
   const saved = { title: post.title, summary: post.summary, tags: post.tags.join(", "), body: post.body };
   const [form, setForm] = useState(saved);
@@ -24,6 +24,26 @@ export function PostEditor({ post, review }: { post: Post; review: Review }) {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
+
+  useEffect(() => {
+    if (!writing) return;
+    const timer = setInterval(() => router.refresh(), 2500);
+    return () => clearInterval(timer);
+  }, [writing, router]);
+
+  async function rewrite() {
+    const note = prompt("What should change? Leave empty for a fresh take.");
+    if (note !== null) await call("/rewrite", "POST", { note }, "");
+  }
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(linkedInText(form.body));
+      setMessage({ text: "Copied. Paste it into LinkedIn." });
+    } catch {
+      setMessage({ text: "Your browser blocked copying", error: true });
+    }
+  }
 
   const set = (k: keyof typeof saved) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     setForm({ ...form, [k]: e.target.value });
@@ -65,6 +85,18 @@ export function PostEditor({ post, review }: { post: Post; review: Review }) {
   const save = () => call("", "PUT", { ...form, confirmedTerms, baseRevisionId }, live ? "Saved, and live on the blog" : "Draft saved");
   const blocked = review.blockers.length > 0 || (review.terms.length > 0 && !confirmed);
 
+  if (writing) {
+    return (
+      <div className="editor">
+        <div className="editor-toolbar">
+          <Link href="/posts">← Blog posts</Link>
+        </div>
+        <p role="status">Writing your draft. This usually takes under a minute, and you can leave this page.</p>
+      </div>
+    );
+  }
+
+  const length = linkedInText(form.body).length;
   return (
     <div className="editor">
       <div className="editor-toolbar">
@@ -90,6 +122,8 @@ export function PostEditor({ post, review }: { post: Post; review: Review }) {
         </label>
       </div>
 
+      {post.writing_error && <p className="alert">{post.writing_error}</p>}
+      {!post.writing_error && post.writing_since && <p className="alert">Writing was cut off before it finished. Try again.</p>}
       {review.blockers.map((b) => (
         <p key={b} className="alert">
           {b}
@@ -115,6 +149,20 @@ export function PostEditor({ post, review }: { post: Post; review: Review }) {
         <span className={`editor-message small ${message?.error ? "error" : "muted"}`} role="status">
           {message?.text ?? (dirty ? "Unsaved changes" : "")}
         </span>
+        <span className={`small ${length > 3000 ? "error" : "muted"}`}>{length.toLocaleString()} of LinkedIn&apos;s 3,000 characters</span>
+        <button className="btn-ghost" disabled={!form.body.trim()} onClick={copy}>
+          Copy for LinkedIn
+        </button>
+        {!live && (
+          <button
+            className="btn-ghost"
+            disabled={busy || dirty || !form.body.trim()}
+            title={dirty ? "Save first, so your changes are included" : "Claude rewrites this draft. The current version is kept."}
+            onClick={rewrite}
+          >
+            Rewrite
+          </button>
+        )}
         {!live && (
           <button
             className="btn-ghost danger"
