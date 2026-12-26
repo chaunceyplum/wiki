@@ -4,6 +4,7 @@ import { getPosts } from "@/lib/server";
 import { reviewPost } from "@/lib/posts";
 import { WikiError } from "@/lib/wiki";
 import { PostEditor } from "@/components/PostEditor";
+import { PostHistory } from "@/components/PostHistory";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Edit post" };
@@ -15,9 +16,11 @@ export default async function PostPage({ params }: { params: Promise<{ id: strin
       if (e instanceof WikiError && e.status === 404) notFound();
       throw e;
     });
+  const revisions = await getPosts().revisions(post.id);
   return (
     <>
       <PostEditor key={post.id} post={post} review={reviewPost(post)} />
+      {revisions.length > 1 && <PostHistory postId={post.id} revisions={revisions} />}
       {post.source_slugs.length > 0 && (
         <p className="editor muted small">
           <span>

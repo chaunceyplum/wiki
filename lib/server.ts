@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { getPool, pgDb } from "./db";
 import { Artifacts } from "./artifacts";
 import { Conversations } from "./conversations";
+import { Notes } from "./notes";
 import { OAuth } from "./oauth";
 import { Posts } from "./posts";
 import { Wiki, WikiError } from "./wiki";
@@ -13,6 +14,7 @@ export function getWiki(): Wiki {
 
 export const getArtifacts = () => new Artifacts(pgDb(getPool()));
 export const getConversations = () => new Conversations(pgDb(getPool()));
+export const getNotes = () => new Notes(pgDb(getPool()));
 export const getOAuth = () => new OAuth(pgDb(getPool()));
 export const getPosts = () => new Posts(pgDb(getPool()));
 

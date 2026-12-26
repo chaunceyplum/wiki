@@ -282,6 +282,8 @@ const HELP = `wiki-sync: send Claude Code's files to your wiki
   list [project]              list synced artifacts
   search <words>              search the wiki
   read <page>                 print a page's Markdown
+  posts                       list blog posts and drafts
+  post <id>                   print a post's Markdown
   draft <file.md> [--from a,b]
                               add a blog draft (first "# Heading" = title, "> quote" under it = summary)`;
 
@@ -417,6 +419,14 @@ const commands = {
   async read(args) {
     const p = await api(loadConfig(), "GET", `/api/pages/${encodeURIComponent(args[0] ?? "")}`);
     console.log(`# ${p.title}\n\n${p.body}`);
+  },
+  async posts() {
+    for (const p of await api(loadConfig(), "GET", "/api/posts")) console.log(`${p.id}  ${p.status.padEnd(9)}  ${p.title}`);
+  },
+  async post(args) {
+    if (!/^\d+$/.test(args[0] ?? "")) throw new Error('Which post? Use its number from "posts"');
+    const p = await api(loadConfig(), "GET", `/api/posts/${args[0]}`);
+    console.log(`# ${p.title}\n\n${p.summary ? `> ${p.summary}\n\n` : ""}${p.body}`);
   },
   async draft(args) {
     const sources = (flag(args, "--from") ?? "").split(",").filter(Boolean);

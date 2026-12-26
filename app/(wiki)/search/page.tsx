@@ -30,7 +30,7 @@ export default async function SearchPage({ searchParams }: Props) {
     <article className="page">
       <h1>Search</h1>
       <form className="search-form" action="/search">
-        <input name="q" defaultValue={q} placeholder="Search all pages…  (try tag:meta)" autoFocus />
+        <input name="q" defaultValue={q} placeholder="Search all pages…  (try tag:meta or project:name)" autoFocus />
         <button className="btn-primary">Search</button>
       </form>
       {q.trim() && (
@@ -44,7 +44,11 @@ export default async function SearchPage({ searchParams }: Props) {
             <Link href={`/wiki/${r.slug}`} className="result-title">
               {r.title}
             </Link>
-            <span className="muted small"> · {timeAgo(r.updated_at)}</span>
+            <span className="muted small">
+              {" "}
+              · {timeAgo(r.updated_at)}
+              {r.partial && " · matches some of the words"}
+            </span>
             <Snippet text={r.snippet} />
           </li>
         ))}

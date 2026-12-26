@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { getArtifacts, getWiki } from "@/lib/server";
+import { getArtifacts, getNotes, getWiki } from "@/lib/server";
 import { ArtifactPanel, DraftPostButton } from "@/components/ArtifactPanel";
 import { Markdown } from "@/components/Markdown";
 import { DeleteButton, EditShortcut } from "@/components/Actions";
@@ -42,7 +42,11 @@ export default async function PageView({ params }: Props) {
     );
   }
 
-  const [existing, artifact] = await Promise.all([wiki.allSlugs(), getArtifacts().forPage(page.id)]);
+  const [existing, artifact, note] = await Promise.all([
+    wiki.allSlugs(),
+    getArtifacts().forPage(page.id),
+    getNotes().get(page.slug),
+  ]);
   const framed = artifact?.format === "html" || artifact?.format === "svg";
 
   return (
@@ -75,6 +79,13 @@ export default async function PageView({ params }: Props) {
           </Link>
         ))}
       </div>
+
+      {note?.summary && (
+        <p className="page-summary">
+          {note.summary}
+          {note.stale && <span className="muted small"> (The page has changed since this summary.)</span>}
+        </p>
+      )}
 
       {artifact && <ArtifactPanel artifact={artifact} />}
 

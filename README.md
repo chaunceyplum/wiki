@@ -3,7 +3,7 @@
 A personal wiki on Next.js 16 + Postgres (your existing RDS). It collects what Claude Code writes and what you ask it, and publishes the pages you choose as a blog.
 
 - **Markdown + `[[wiki links]]`**: `[[Page]]` or `[[Page|label]]`. Links to missing pages show red, and clicking one creates the page. Backlinks show at the bottom of every page.
-- **Full-text search**: Postgres `tsvector` + GIN. Stemmed matching (stitching ≈ stitch), prefix matching while you type, highlighted snippets, and `tag:foo` filters.
+- **Full-text search**: Postgres `tsvector` + GIN. Stemmed matching (stitching ≈ stitch), prefix matching while you type, highlighted snippets, and `tag:foo` and `project:foo` filters. If few pages match every word, pages matching at least half follow, so full questions work.
 - **⌘K quick switcher**: in-browser MiniSearch (fuzzy) over titles and tags. It can also jump to full search or create a page.
 - **Revisions**: every save is a snapshot. History gives a line + word diff, a rendered view, and one-click restore. Two-tab edits are caught (optimistic locking) instead of silently overwritten.
 - **Page tree + tags**: nest pages under parents (cycles prevented). Deleting a page moves its children up a level.
@@ -38,7 +38,7 @@ npm run dev                    # http://localhost:3000
 
 **RDS notes**
 
-- The tables are `pages`, `revisions`, `links`, `artifacts`, `conversations`, `turns`, `posts`, `oauth_codes` and `oauth_grants`, in the `public` schema. Use a database of its own, because those names are easy to clash with. `db:migrate` stops without changing anything if other tables already use them.
+- The tables are `pages`, `revisions`, `links`, `artifacts`, `conversations`, `turns`, `posts`, `post_revisions`, `page_notes`, `oauth_codes` and `oauth_grants`, in the `public` schema. Use a database of its own, because those names are easy to clash with. `db:migrate` stops without changing anything if other tables already use them.
 - The DB user needs `CREATE` on the `public` schema to run the migration, and should own the tables.
 - TLS: set `DATABASE_SSL=verify` and `DATABASE_CA_PATH` to the [RDS CA bundle](https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem) to verify the server certificate. The default `require` encrypts but doesn't verify. Leave `sslmode` out of the URL.
 - `DATABASE_POOL_MAX` (default 5) caps connections, since RDS connection slots are shared with your other projects.
@@ -64,10 +64,10 @@ node ~/.claude/wiki-sync/wiki-sync.mjs backfill --dry-run   # check the list, th
 - **Your edits win.** If you edit a synced page and Claude later changes the file, your version stays and the page offers the new one.
 - **Deleted pages stay deleted.** Use `push FILE --force` to bring one back.
 - **Secrets:** files that look like they contain keys or passwords are refused, on your machine and again on the server. This catches common formats, not everything.
-- HTML artifacts run in a sandboxed frame with no access to your wiki session.
+- HTML artifacts run in a sandboxed frame with no access to your wiki session. Their text is converted to Markdown for search, Claude and blog drafts. `db:migrate` converts pages saved before that, except ones you've edited.
 - Old plans aren't backfilled, because nothing records which repo they came from. Send the ones you want with `push ~/.claude/plans/x.md --project NAME`.
 
-`WIKI_API_TOKEN` can read pages and add artifacts, conversations and drafts. It can't edit, delete or publish.
+`WIKI_API_TOKEN` can read pages and posts, and add artifacts, conversations and drafts. It can't edit, delete or publish.
 
 ### Conversations
 
@@ -109,9 +109,13 @@ Lets you say "save this to my wiki" in any Claude chat. Claude can also search a
 | Tool | What it does |
 |---|---|
 | `save_page` | Saves Markdown, HTML, SVG or Mermaid as a page. Replaces an earlier one only with `update: true` |
-| `search_wiki` | Full-text search |
+| `search_wiki` | Full-text search, with the best-matching section of each page |
 | `read_page` | One page in full |
-| `list_projects` | Projects, or the pages in one |
+| `list_projects` | Projects, or the pages in one with their summaries |
+| `list_stories` | Pages with blog ideas, or pages that still need a summary |
+| `describe_page` | Saves a page's summary and blog ideas |
+| `list_posts`, `read_post` | Blog posts and drafts |
+| `create_draft`, `update_draft` | Writes and revises drafts. Refused if you've changed the draft since Claude read it, or it's published |
 
 - **What it can't do:** delete pages, publish posts, or overwrite a page you've edited by hand. Content that looks like it holds a key or password is refused.
 - **Nothing is automatic.** Claude saves only when you ask, because chats have no hooks.
@@ -122,8 +126,11 @@ Lets you say "save this to my wiki" in any Claude chat. Claude can also search a
 
 Posts are copies of wiki content, so editing a private page never changes the public site.
 
-1. **Draft:** choose **Draft post** on any page, or run `/blog-draft [topic]` in Claude Code.
-2. **Review:** edit under **Blog posts**.
+Claude does the writing, in a chat or in Claude Code. The wiki never calls a model, so it needs no API key.
+
+0. **Find a story (optional):** ask Claude to "go through my wiki pages that need a summary and add story ideas". They show under **Story ideas**, with what's been drafted and published.
+1. **Draft:** ask Claude in any chat with the connector, choose **Draft post** on any page, or run `/blog-draft [topic]` in Claude Code.
+2. **Review:** edit under **Blog posts**, or ask Claude to revise. Every version is kept and can be restored.
 3. **Publish:** refused if the post looks like it contains a secret, or if `BLOG_BLOCKED_TERMS` isn't set. A name on that list has to be removed or confirmed as harmless. The list matches names, not descriptions, so still read the post.
 
 Public pages: `/blog`, `/blog/<slug>` and `/blog/rss.xml`. Everything else needs sign-in.
@@ -141,7 +148,7 @@ sed 's/WIKI_HOST/wiki.example.com/' /path/to/wiki/portfolio/blog.patch | git app
 | | |
 |---|---|
 | `npm run dev` | Dev server |
-| `npm test` | Data-layer and markdown tests on PGlite, and the sync hooks against a stand-in server (45 tests) |
+| `npm test` | Data-layer and markdown tests on PGlite, and the sync hooks against a stand-in server (51 tests) |
 | `npm run typecheck` | TypeScript |
 | `npm run build && npm start` | Production build (`output: "standalone"`). `npm start` reads env vars from the environment, not from `.env.local` |
 | `npm run db:migrate` | Apply `db/schema.sql` (idempotent) and seed if empty |
@@ -174,7 +181,9 @@ lib/artifacts.ts     storing Claude Code files and keeping their pages in sync
 lib/conversations.ts storing questions and answers, one page per session
 lib/connector.ts     the tools Claude gets at /mcp
 lib/oauth.ts         sign-in for the connector
-lib/posts.ts         blog drafts, publish checks
+lib/posts.ts         blog drafts, versions, publish checks
+lib/notes.ts         page summaries and story ideas
+lib/html.ts          HTML artifacts to Markdown
 app/blog/            the public blog
 cli/                 wiki-sync: hooks, transcript reader, backfill, drafts
 claude/skills/       the /blog-draft skill

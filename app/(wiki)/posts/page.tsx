@@ -20,7 +20,8 @@ export default async function PostsPage() {
       </header>
       {posts.length === 0 ? (
         <p className="muted">
-          No posts yet. Open any page and choose <strong>Draft post</strong>, or run <code>/blog-draft</code> in Claude Code.
+          No posts yet. Open any page and choose <strong>Draft post</strong>, run <code>/blog-draft</code> in Claude Code, or ask Claude in
+          any chat with the wiki connected.
         </p>
       ) : (
         <ul className="results">

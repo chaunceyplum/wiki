@@ -97,6 +97,33 @@ CREATE TABLE IF NOT EXISTS public.posts (
 );
 CREATE INDEX IF NOT EXISTS posts_public_idx ON public.posts (published_at DESC) WHERE status = 'published';
 
+-- Every saved version of a post, so a revision by Claude (or you) can be undone.
+CREATE TABLE IF NOT EXISTS public.post_revisions (
+  id          bigserial PRIMARY KEY,
+  post_id     bigint NOT NULL REFERENCES public.posts(id) ON DELETE CASCADE,
+  author      text NOT NULL DEFAULT 'you',
+  title       text NOT NULL,
+  summary     text NOT NULL,
+  body        text NOT NULL,
+  tags        text[] NOT NULL DEFAULT '{}',
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS post_revisions_post_idx ON public.post_revisions (post_id, id DESC);
+-- Posts from before this table existed start their history with what they say now.
+INSERT INTO public.post_revisions (post_id, title, summary, body, tags, created_at)
+SELECT p.id, p.title, p.summary, p.body, p.tags, p.updated_at FROM public.posts p
+WHERE NOT EXISTS (SELECT 1 FROM public.post_revisions r WHERE r.post_id = p.id);
+
+-- A short summary of a page and the blog posts it could become, written by Claude through the connector.
+CREATE TABLE IF NOT EXISTS public.page_notes (
+  page_id      bigint PRIMARY KEY REFERENCES public.pages(id) ON DELETE CASCADE,
+  summary      text NOT NULL DEFAULT '',
+  angles       text[] NOT NULL DEFAULT '{}',
+  -- The page revision the summary describes. A later one means it may be out of date.
+  revision_id  bigint,
+  updated_at   timestamptz NOT NULL DEFAULT now()
+);
+
 -- Claude Code conversations. A session is one wiki page; a long session continues on a new page (part 2, 3, ...).
 CREATE TABLE IF NOT EXISTS public.conversations (
   id                  bigserial PRIMARY KEY,

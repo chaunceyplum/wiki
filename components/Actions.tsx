@@ -44,6 +44,26 @@ export function DeleteButton({ slug, title }: { slug: string; title: string }) {
   );
 }
 
+export function DismissIdeasButton({ slug }: { slug: string }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      className="btn-ghost"
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true);
+        const res = await fetch(`/api/pages/${slug}/ideas`, { method: "DELETE" });
+        setBusy(false);
+        if (res.ok) router.refresh();
+        else alert("Couldn't dismiss");
+      }}
+    >
+      Dismiss
+    </button>
+  );
+}
+
 export function RestoreButton({ slug, revisionId }: { slug: string; revisionId: number }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);

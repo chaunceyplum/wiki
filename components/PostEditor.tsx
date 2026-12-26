@@ -10,6 +10,8 @@ export function PostEditor({ post, review }: { post: Post; review: Review }) {
   const router = useRouter();
   const saved = { title: post.title, summary: post.summary, tags: post.tags.join(", "), body: post.body };
   const [form, setForm] = useState(saved);
+  // The version this form started from, so saving can't silently replace a newer one from Claude or another tab.
+  const [baseRevisionId, setBase] = useState(post.revision_id);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
@@ -45,6 +47,7 @@ export function PostEditor({ post, review }: { post: Post; review: Review }) {
       if (method === "PUT") {
         // Show what was stored (tags are normalized), so the form isn't left looking unsaved.
         const p: Post = await res.json();
+        setBase(p.revision_id);
         setForm({ title: p.title, summary: p.summary, tags: p.tags.join(", "), body: p.body });
       }
       setMessage({ text: done });
@@ -59,7 +62,7 @@ export function PostEditor({ post, review }: { post: Post; review: Review }) {
   }
 
   const confirmedTerms = confirmed ? review.terms : [];
-  const save = () => call("", "PUT", { ...form, confirmedTerms }, live ? "Saved, and live on the blog" : "Draft saved");
+  const save = () => call("", "PUT", { ...form, confirmedTerms, baseRevisionId }, live ? "Saved, and live on the blog" : "Draft saved");
   const blocked = review.blockers.length > 0 || (review.terms.length > 0 && !confirmed);
 
   return (
