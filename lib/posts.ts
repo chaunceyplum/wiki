@@ -22,7 +22,9 @@ export interface SaveOptions {
   draftOnly?: boolean;
 }
 
-export type PostAuthor = "you" | "Claude";
+/** Saved as the author when the backup model wrote a version. */
+export const BACKUP_AUTHOR = "Claude Haiku (backup)";
+export type PostAuthor = "you" | "Claude" | typeof BACKUP_AUTHOR;
 
 export interface PostRevision {
   id: number;
