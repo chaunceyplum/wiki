@@ -13,7 +13,7 @@ import { Notes, type PageNote } from "./notes";
 import { type Post, type PostInput, Posts, reviewPost } from "./posts";
 import { normalizeTags, slugify } from "./slug";
 import { Wiki, WikiError } from "./wiki";
-import { PROBLEM_FIRST, VOICE } from "./voice";
+import { BRIEF } from "./voice";
 
 const DEFAULT_PROJECT = "Claude Chats";
 const PAGE_CHARS = 60_000;
@@ -226,7 +226,7 @@ export function createConnector(db: Db, base: string, embedder: Embedder | null 
         page: z.string().min(1).max(200).describe("Page id"),
         summary: z.string().min(1).max(500).optional().describe("One or two plain sentences"),
         angles: z.array(z.string().min(1).max(200)).max(5).optional()
-          .describe("Specific post ideas the page supports. Word each as a problem a marketing or data team would recognize and what solved it, not as a system to describe"),
+          .describe("Specific post ideas the page supports. Word each as a marketing technology problem and the solution chosen"),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -303,7 +303,7 @@ export function createConnector(db: Db, base: string, embedder: Embedder | null 
         "Add a blog post draft for the user to review. It stays private until they publish it themselves. Read the source " +
         "pages first and claim only what they support; mark missing details as [TODO: ...]. Unless the user says " +
         "otherwise, leave out client, employer and colleague names, and internal URLs, account names and metrics.\n\n" +
-        `${PROBLEM_FIRST}\n\nAim for 600 to 1,000 words, with an opening that makes sense on its own and then sections under specific headings.\n\nVoice:\n${VOICE}`,
+        BRIEF,
       inputSchema: {
         title: z.string().min(1).max(150),
         ...draftFields,

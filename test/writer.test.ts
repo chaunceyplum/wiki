@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { pgliteDb } from "./pglite";
@@ -7,6 +8,7 @@ import { isWriting, linkedInPost, linkedInText, Posts, reviewPost } from "../lib
 import { numbersNotIn } from "../lib/facts";
 import { scrub } from "../lib/scrub";
 import { Notes } from "../lib/notes";
+import { BRIEF } from "../lib/voice";
 import { Wiki } from "../lib/wiki";
 import { bedrockModel, type Model, modelName, modelOrder, systemPrompt, Writer } from "../lib/writer";
 
@@ -124,8 +126,9 @@ test("the author's own description shapes the voice, and is only sent when set",
   const model: Model = async (system) => (systems.push(system), { title: "t", summary: "", tags: [], body: "b" });
   await (await new Writer(db, model, TERMS, "Dry humour, from Leeds").start({ page: "acme-queue", source: "x" })).run();
   assert.match(systems[0], /<author>\nDry humour, from Leeds\n<\/author>/);
-  assert.match(systems[0], /properly technical/);
-  assert.match(systems[0], /Why the obvious fix falls short/);
+  assert.ok(systems[0].startsWith(BRIEF));
+  assert.ok(BRIEF.split(/\.(?:\s|$)/).filter(Boolean).length <= 8, "the brief stays short");
+  assert.ok(readFileSync("claude/skills/blog-draft/SKILL.md", "utf8").includes(BRIEF), "the skill has the same brief");
   assert.ok(!systemPrompt("").includes("<author>"));
 });
 
