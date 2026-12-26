@@ -13,6 +13,10 @@ export interface ArtifactInput {
   sessionId?: string | null;
   /** Recreate a page you deleted, or overwrite one you edited by hand. */
   force?: boolean;
+  /** Page title, when the caller knows it. Otherwise it's taken from the content. */
+  title?: string;
+  /** Tags for a new page, replacing the usual "claude-code" one. */
+  tags?: string[];
 }
 
 export type IngestStatus = "created" | "updated" | "unchanged" | "held" | "deleted";
@@ -167,6 +171,16 @@ export class Artifacts {
     return row ?? null;
   }
 
+  /** Whether this file has been saved before, and what its page is called now. */
+  async find(project: string, path: string) {
+    const [row] = await this.db.query<{ slug: string | null; title: string | null; content_hash: string }>(
+      `SELECT p.slug, p.title, a.content_hash FROM public.artifacts a LEFT JOIN public.pages p ON p.id = a.page_id
+       WHERE a.project = $1 AND a.path = $2`,
+      [project, path],
+    );
+    return row ?? null;
+  }
+
   async raw(id: number) {
     const [row] = await this.db.query<{ format: string; content: string }>(
       `SELECT format, content FROM public.artifacts WHERE id = $1`,
@@ -231,11 +245,11 @@ export class Artifacts {
       }
 
       const parentSlug = await projectPage(wiki, project);
-      const title = await freeTitle(wiki, titleOf(path, content), [project, `${project}/${path}`]);
+      const title = await freeTitle(wiki, input.title || titleOf(path, content), [project, `${project}/${path}`]);
       const page = await wiki.createPage({
         title,
         body: bodyOf(format, content, title),
-        tags: ["claude-code", kind],
+        tags: [...(input.tags ?? ["claude-code"]), kind],
         parentSlug,
         message: `Synced from ${project}/${path}`,
       });

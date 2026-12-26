@@ -1,6 +1,6 @@
 {
   "name": "wiki",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -21,6 +21,7 @@
     "@codemirror/lang-markdown": "^6.5.3",
     "@codemirror/language-data": "^6.5.2",
     "@codemirror/view": "^6.44.5",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@uiw/react-codemirror": "^4.25.15",
     "diff": "^10.0.1",
     "highlight.js": "^11.13.0",
@@ -37,7 +38,8 @@
     "remark-wiki-link": "^2.0.1",
     "server-only": "^0.0.1",
     "unified": "^11.0.5",
-    "unist-util-visit": "^5.2.0"
+    "unist-util-visit": "^5.2.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.4",

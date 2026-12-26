@@ -298,6 +298,10 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; padding: 0 1
 }
 .login-card .brand { width: auto; margin-bottom: 8px; }
 .login-card .btn-primary { justify-content: center; padding: 8px; }
+.connect-card { width: min(420px, 100%); }
+.connect-card .btn-ghost { justify-content: center; padding: 8px; }
+.login-card h1 { font-size: 22px; margin: 0; }
+.login-card p { margin: 0; }
 
 /* ---------- artifacts & posts ---------- */
 .artifact-source { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: -12px 0 24px; }

@@ -92,3 +92,24 @@ export function LogoutButton() {
     </button>
   );
 }
+
+export function DisconnectButton({ id }: { id: number }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      className="btn-ghost danger"
+      disabled={busy}
+      onClick={async () => {
+        if (!confirm("Disconnect this app? It loses access straight away. Pages it saved stay.")) return;
+        setBusy(true);
+        const res = await fetch(`/api/oauth/grants/${id}`, { method: "DELETE" });
+        setBusy(false);
+        if (res.ok) router.refresh();
+        else alert("Couldn't disconnect");
+      }}
+    >
+      Disconnect
+    </button>
+  );
+}

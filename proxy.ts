@@ -1,11 +1,15 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE, tokenAllows, verifySessionToken } from "./lib/auth";
 
+const OPEN_PATHS = new Set(["/mcp", "/api/oauth/register", "/api/oauth/token"]);
+
 // Runs before every matched request (Next 16 "proxy", Node runtime).
 export function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
   // The blog is the only public part of the app.
   if (pathname === "/blog" || pathname.startsWith("/blog/")) return NextResponse.next();
+  // These check their own credentials: the connector needs an access token, and the sign-in steps are open by design.
+  if (OPEN_PATHS.has(pathname) || pathname.startsWith("/.well-known/oauth-")) return NextResponse.next();
   if (tokenAllows(req.headers.get("authorization"), req.method, pathname)) return NextResponse.next();
   if (verifySessionToken(req.cookies.get(SESSION_COOKIE)?.value)) return NextResponse.next();
 

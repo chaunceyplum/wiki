@@ -13,7 +13,8 @@ try {
     SELECT t.name FROM (VALUES
       ('pages', 'search_vector'), ('revisions', 'page_id'), ('links', 'to_slug'),
       ('artifacts', 'content_hash'), ('posts', 'source_slugs'),
-      ('conversations', 'synced_revision_id'), ('turns', 'turn_key')) AS t(name, col)
+      ('conversations', 'synced_revision_id'), ('turns', 'turn_key'),
+      ('oauth_codes', 'code_challenge'), ('oauth_grants', 'refresh_hash')) AS t(name, col)
     WHERE to_regclass('public.' || t.name) IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM information_schema.columns c
         WHERE c.table_schema = 'public' AND c.table_name = t.name AND c.column_name = t.col)`);

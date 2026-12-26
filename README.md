@@ -38,7 +38,7 @@ npm run dev                    # http://localhost:3000
 
 **RDS notes**
 
-- The tables are `pages`, `revisions`, `links`, `artifacts`, `conversations`, `turns` and `posts`, in the `public` schema. Use a database of its own, because those names are easy to clash with. `db:migrate` stops without changing anything if other tables already use them.
+- The tables are `pages`, `revisions`, `links`, `artifacts`, `conversations`, `turns`, `posts`, `oauth_codes` and `oauth_grants`, in the `public` schema. Use a database of its own, because those names are easy to clash with. `db:migrate` stops without changing anything if other tables already use them.
 - The DB user needs `CREATE` on the `public` schema to run the migration, and should own the tables.
 - TLS: set `DATABASE_SSL=verify` and `DATABASE_CA_PATH` to the [RDS CA bundle](https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem) to verify the server certificate. The default `require` encrypts but doesn't verify. Leave `sslmode` out of the URL.
 - `DATABASE_POOL_MAX` (default 5) caps connections, since RDS connection slots are shared with your other projects.
@@ -98,6 +98,26 @@ Files and conversations both sync; add `--no-conversations` for files only. Ever
 
 Chats on claude.ai aren't captured, because they have no hooks.
 
+## Claude connector
+
+Lets you say "save this to my wiki" in any Claude chat. Claude can also search and read your pages.
+
+1. Deploy, then run `npm run db:migrate` (it adds two tables for connected apps).
+2. In Claude, open **Customize → Connectors → Add custom connector** and enter `https://your-wiki/mcp`. Leave any OAuth fields empty. If it asks for an OAuth client, choose **Register automatically**.
+3. Click **Connect**, sign in with your wiki password and choose **Allow**.
+
+| Tool | What it does |
+|---|---|
+| `save_page` | Saves Markdown, HTML, SVG or Mermaid as a page. Replaces an earlier one only with `update: true` |
+| `search_wiki` | Full-text search |
+| `read_page` | One page in full |
+| `list_projects` | Projects, or the pages in one |
+
+- **What it can't do:** delete pages, publish posts, or overwrite a page you've edited by hand. Content that looks like it holds a key or password is refused.
+- **Nothing is automatic.** Claude saves only when you ask, because chats have no hooks.
+- **Disconnect** any time under **Connected apps**. Changing `WIKI_PASSWORD` doesn't disconnect apps, so do it there too if the password leaked.
+- **How sign-in works:** OAuth 2.1 with PKCE. Sign-ins can only be sent back to claude.ai or claude.com. Access tokens last an hour, refresh tokens change on every use, and the database holds only hashes of them.
+
 ## Blog
 
 Posts are copies of wiki content, so editing a private page never changes the public site.
@@ -121,7 +141,7 @@ sed 's/WIKI_HOST/wiki.example.com/' /path/to/wiki/portfolio/blog.patch | git app
 | | |
 |---|---|
 | `npm run dev` | Dev server |
-| `npm test` | Data-layer and markdown tests on PGlite, and the sync hooks against a stand-in server (35 tests) |
+| `npm test` | Data-layer and markdown tests on PGlite, and the sync hooks against a stand-in server (45 tests) |
 | `npm run typecheck` | TypeScript |
 | `npm run build && npm start` | Production build (`output: "standalone"`). `npm start` reads env vars from the environment, not from `.env.local` |
 | `npm run db:migrate` | Apply `db/schema.sql` (idempotent) and seed if empty |
@@ -152,6 +172,8 @@ components/          Markdown, Editor (CodeMirror), CommandPalette (MiniSearch),
 lib/wiki.ts          all domain logic + SQL (one class, DB-agnostic via a tiny Db interface)
 lib/artifacts.ts     storing Claude Code files and keeping their pages in sync
 lib/conversations.ts storing questions and answers, one page per session
+lib/connector.ts     the tools Claude gets at /mcp
+lib/oauth.ts         sign-in for the connector
 lib/posts.ts         blog drafts, publish checks
 app/blog/            the public blog
 cli/                 wiki-sync: hooks, transcript reader, backfill, drafts

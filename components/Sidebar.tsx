@@ -80,6 +80,7 @@ export function Sidebar({ pages }: { pages: NavPage[] }) {
         {navLink("/recent", "Recent changes")}
         {navLink("/tags", "Tags")}
         {navLink("/wanted", "Wanted pages")}
+        {navLink("/connections", "Connected apps")}
       </nav>
       <div className="sidebar-heading">
         Pages <span className="muted">{pages.length}</span>

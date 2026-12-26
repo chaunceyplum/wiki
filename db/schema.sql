@@ -126,3 +126,30 @@ CREATE TABLE IF NOT EXISTS public.turns (
   asked_at    timestamptz NOT NULL,
   UNIQUE (page_id, turn_key)
 );
+
+-- Apps you've allowed to use the wiki connector (/mcp). Codes and tokens are only ever stored as hashes.
+CREATE TABLE IF NOT EXISTS public.oauth_codes (
+  code_hash       text PRIMARY KEY,
+  client_id       text NOT NULL,
+  client_name     text NOT NULL,
+  redirect_uri    text NOT NULL,
+  code_challenge  text NOT NULL,
+  expires_at      timestamptz NOT NULL,
+  -- Set once the code is exchanged. Using a code twice disconnects the app it created.
+  grant_id        bigint
+);
+CREATE TABLE IF NOT EXISTS public.oauth_grants (
+  id                  bigserial PRIMARY KEY,
+  client_id           text NOT NULL,
+  client_name         text NOT NULL,
+  access_hash         text NOT NULL UNIQUE,
+  access_expires_at   timestamptz NOT NULL,
+  refresh_hash        text NOT NULL UNIQUE,
+  refresh_expires_at  timestamptz NOT NULL,
+  -- The refresh token before this one. Seeing it again later means it was copied, so the app is disconnected.
+  previous_hash       text,
+  rotated_at          timestamptz NOT NULL DEFAULT now(),
+  created_at          timestamptz NOT NULL DEFAULT now(),
+  last_used_at        timestamptz
+);
+CREATE INDEX IF NOT EXISTS oauth_grants_previous_idx ON public.oauth_grants (previous_hash);
