@@ -142,7 +142,7 @@ Posts are copies of wiki content, so editing a private page never changes the pu
 
 Claude does the writing: in a chat, in Claude Code, or from the **Draft post** button.
 
-**Draft post** writes a LinkedIn-style post with Claude Opus 5.5 on Bedrock, using `BEDROCK_API_KEY`. The key's user also needs `bedrock:InvokeModel` on `us.anthropic.claude-opus-5-5`.
+**Draft post** writes a LinkedIn-style post with Claude Opus 5.5 on Bedrock, using `BEDROCK_API_KEY`. If Opus is blocked, busy or down, Claude Haiku 5.5 writes the draft and the draft says so. The key's user needs `bedrock:InvokeModel` on `us.anthropic.claude-opus-5-5` and `us.anthropic.claude-haiku-5-5`.
 
 - **Client details come out first,** on the server: names in `BLOG_BLOCKED_TERMS`, links, emails, IDs and keys. You see the exact text and can cut more before it's sent. List short forms too ("Acme Corp, Acme"). Names that aren't listed aren't caught.
 - **Rewrite** works from the draft, not the page. **Copy for LinkedIn** copies it as plain text.
@@ -169,7 +169,7 @@ sed 's/WIKI_HOST/wiki.example.com/' /path/to/wiki/portfolio/blog.patch | git app
 | | |
 |---|---|
 | `npm run dev` | Dev server |
-| `npm test` | Data-layer and markdown tests on PGlite, and the sync hooks against a stand-in server (66 tests) |
+| `npm test` | Data-layer and markdown tests on PGlite, and the sync hooks against a stand-in server (68 tests) |
 | `npm run typecheck` | TypeScript |
 | `npm run build && npm start` | Production build (`output: "standalone"`). `npm start` reads env vars from the environment, not from `.env.local` |
 | `npm run db:migrate` | Apply `db/schema.sql` (idempotent) and seed if empty |

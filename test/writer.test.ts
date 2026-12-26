@@ -1,11 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { pgliteDb } from "./pglite";
-import { isWriting, linkedInText, Posts, reviewPost } from "../lib/posts";
+import { BACKUP_AUTHOR, isWriting, linkedInText, Posts, reviewPost } from "../lib/posts";
 import { scrub } from "../lib/scrub";
 import { Notes } from "../lib/notes";
 import { Wiki } from "../lib/wiki";
-import { type Model, systemPrompt, Writer } from "../lib/writer";
+import { bedrockModel, type Model, systemPrompt, Writer } from "../lib/writer";
 
 const TERMS = ["Acme Corp", "Acme", "Sky"];
 const setup = async (terms: string[] | null = TERMS) => {
@@ -112,4 +114,51 @@ test("the author's own description shapes the voice, and is only sent when set",
   assert.match(systems[0], /<author>\nDry humour, from Leeds\n<\/author>/);
   assert.match(systems[0], /properly technical/);
   assert.ok(!systemPrompt("").includes("<author>"));
+});
+
+test("the backup model steps in only when the first one is unavailable", async () => {
+  const calls: { url: string; body: string }[] = [];
+  let opus = 403;
+  let haiku = 200;
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (d) => (body += d)).on("end", () => {
+      calls.push({ url: req.url!, body });
+      res.statusCode = req.url!.includes("opus") ? opus : haiku;
+      res.setHeader("content-type", "application/json");
+      const text = JSON.stringify({ title: "t", summary: "", tags: [], body: "b" });
+      res.end(JSON.stringify(res.statusCode === 200 ? { type: "message", stop_reason: "end_turn", content: [{ type: "text", text }] } : { message: `no ${res.statusCode}` }));
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  process.env.ANTHROPIC_BEDROCK_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const model = bedrockModel("fake", "us-east-1", "us.anthropic.claude-opus-5-5")!;
+    for (opus of [403, 429, 503]) assert.equal((await model("s", "u")).backup, true, String(opus));
+    assert.deepEqual(calls.slice(0, 2).map((c) => c.url.match(/opus|haiku/)![0]), ["opus", "haiku"]);
+    assert.equal(calls[0].body, calls[1].body, "both get the same text");
+
+    calls.length = 0;
+    opus = 200;
+    assert.equal((await model("s", "u")).backup, undefined);
+    opus = 400;
+    await assert.rejects(model("s", "u"), /no 400/);
+    assert.equal(calls.length, 2, "neither tried the backup");
+
+    opus = haiku = 403;
+    await assert.rejects(model("s", "u"), /no 403.*backup model failed too.*no 403/);
+  } finally {
+    delete process.env.ANTHROPIC_BEDROCK_BASE_URL;
+    server.close();
+  }
+});
+
+test("history says when the backup wrote a version", async () => {
+  const { db, posts } = await setup();
+  const model: Model = async () => ({ title: "t", summary: "", tags: [], body: "b", backup: true });
+  const { id, run } = await new Writer(db, model, TERMS, "").start({ page: "acme-queue", source: "x" });
+  await run();
+  assert.equal((await posts.revisions(id))[0].author, BACKUP_AUTHOR);
+  await posts.update(id, { body: "mine" });
+  assert.equal((await posts.revisions(id))[0].author, "you");
 });
