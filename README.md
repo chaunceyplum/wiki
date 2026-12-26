@@ -142,14 +142,16 @@ Posts are copies of wiki content, so editing a private page never changes the pu
 
 Claude does the writing: in a chat, in Claude Code, or from the **Draft post** button.
 
-**Draft post** writes a LinkedIn-style post on Bedrock, using `BEDROCK_API_KEY`. It tries Claude Opus 5.6, Opus 5.5, Sonnet 5.6 and then Haiku 5.5, skipping any that are blocked, busy or down. The draft's history says which one wrote it. The key's user needs `bedrock:InvokeModel` on each `us.anthropic.claude-...` model you want used.
+**Draft post** writes a LinkedIn-style post on Bedrock, using `BEDROCK_API_KEY`. It tries Claude Opus 5.6, Opus 5.5, Sonnet 5.6 and then Kimi K2.5, skipping any that are blocked, busy or down. The draft's history says which one wrote it. The key's user needs `bedrock:InvokeModel` on `moonshotai.kimi-k2.5` and on each `us.anthropic.claude-...` model you want used.
+
+Models can make up details. Kimi's drafts get a second pass against your notes, and any number that isn't in them is added to the draft as a `[TODO]`, which blocks publishing. Still check the facts yourself.
 
 Opus 5.6 needs the account's Bedrock data retention mode set to `aws_review`, which lets AWS keep prompts for up to 30 days and review them. Until then it's skipped.
 
 - **Client details come out first,** on the server: names in `BLOG_BLOCKED_TERMS`, links, emails, IDs and keys. You see the exact text and can cut more before it's sent. List short forms too ("Acme Corp, Acme"). Names that aren't listed aren't caught.
 - **Rewrite** works from the draft, not the page. **Copy for LinkedIn** copies it as plain text.
 - `BLOG_VOICE` describes you and how posts should sound. It's sent with each draft, so it's a setting and not in the code. The shared style rules are in `lib/voice.ts`.
-- `BLOG_WRITER_MODEL` picks the model to start from. For example, `us.anthropic.claude-opus-5-5` never uses Opus 5.6.
+- `BLOG_WRITER_MODEL` picks the model to start from. `us.anthropic.claude-opus-5-5` never uses Opus 5.6, and `moonshotai.kimi-k2.5` uses only Kimi.
 
 0. **Find a story (optional):** ask Claude to "go through my wiki pages that need a summary and add story ideas". They show under **Story ideas**, with what's been drafted and published.
 1. **Draft:** ask Claude in any chat with the connector, choose **Draft post** on any page to have one written or copy the page, or run `/blog-draft [topic]` in Claude Code.
@@ -171,7 +173,7 @@ sed 's/WIKI_HOST/wiki.example.com/' /path/to/wiki/portfolio/blog.patch | git app
 | | |
 |---|---|
 | `npm run dev` | Dev server |
-| `npm test` | Data-layer and markdown tests on PGlite, and the sync hooks against a stand-in server (69 tests) |
+| `npm test` | Data-layer and markdown tests on PGlite, and the sync hooks against a stand-in server (71 tests) |
 | `npm run typecheck` | TypeScript |
 | `npm run build && npm start` | Production build (`output: "standalone"`). `npm start` reads env vars from the environment, not from `.env.local` |
 | `npm run db:migrate` | Apply `db/schema.sql` (idempotent) and seed if empty |
