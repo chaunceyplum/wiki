@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { pgliteDb } from "./pglite";
 import { bedrockEmbedder, DIMENSIONS, type Embedder } from "../lib/embed";
-import { blendedSearch, chunk, Vectors } from "../lib/vectors";
+import { hybridSearch, chunk, Vectors } from "../lib/vectors";
 import { Wiki } from "../lib/wiki";
 
 /** A stand-in model: one dimension per topic, so different words for the same thing point the same way. */
@@ -50,12 +50,12 @@ test("finds a page that shares no words with the search", async () => {
   await wiki.createPage({ title: "Dinner", body: "A soup recipe" });
   await vectors.indexPending();
   assert.equal((await wiki.search("stitch")).length, 0);
-  const [hit, ...rest] = await blendedSearch(db, embedder, "stitch");
+  const [hit, ...rest] = await hybridSearch(db, embedder, "stitch");
   assert.deepEqual([hit.slug, hit.related, hit.section?.heading], ["profiles", true, "Matching"]);
   assert.deepEqual(rest, [], "unrelated pages are left out");
-  assert.equal((await blendedSearch(db, embedder, "stitch project:sky tag:aep")).length, 1);
-  assert.equal((await blendedSearch(db, embedder, "stitch tag:zeta")).length, 0);
-  assert.equal((await blendedSearch(db, embedder, "stitch", 10, { project: "dinner" })).length, 0);
+  assert.equal((await hybridSearch(db, embedder, "stitch project:sky tag:aep")).length, 1);
+  assert.equal((await hybridSearch(db, embedder, "stitch tag:zeta")).length, 0);
+  assert.equal((await hybridSearch(db, embedder, "stitch", 10, { project: "dinner" })).length, 0);
 });
 
 test("only changed pages and passages are sent again", async () => {
@@ -99,11 +99,32 @@ test("search still works when embedding is down, off, or not migrated", async ()
   const { db, embedder, wiki } = await setup();
   await wiki.createPage({ title: "A", body: "queue" });
   embedder.down = true;
-  assert.equal((await blendedSearch(db, embedder, "queue")).length, 1);
-  assert.equal((await blendedSearch(db, null, "queue")).length, 1);
+  assert.equal((await hybridSearch(db, embedder, "queue")).length, 1);
+  assert.equal((await hybridSearch(db, null, "queue")).length, 1);
   const plain = await pgliteDb();
   await new Wiki(plain).createPage({ title: "A", body: "queue" });
-  assert.equal((await blendedSearch(plain, fake(), "queue")).length, 1);
+  assert.equal((await hybridSearch(plain, fake(), "queue")).length, 1);
+});
+
+test("the reranker has the final say, on the best passage of each page", async () => {
+  const { db, embedder, wiki, vectors } = await setup();
+  await wiki.createPage({ title: "Queue one", body: `queue queue queue\n\n## Costs\n${long("filler")}` });
+  await wiki.createPage({ title: "Other", body: `## Intro\n${long("filler")}\n\n## Workers\nEach worker takes a lock. AKIA` + "ABCDEFGHIJKLMNOP" });
+  await wiki.createPage({ title: "Late", body: `${long("filler")}\n\n## Queue rules\nqueue answer` });
+  await vectors.indexPending();
+  await wiki.createPage({ title: "New", body: `${long("filler")}\n\n## Fresh queue\nnot indexed yet` });
+  let docs: string[] = [];
+  const reranked: Embedder = { ...embedder, async rerank(q, d) {
+    assert.equal(q, "queue");
+    docs = d;
+    return d.map((t) => (/answer/.test(t) ? 0.9 : /Fresh queue/.test(t) ? 0.5 : 0.1));
+  } };
+  const hits = await hybridSearch(db, reranked, "queue", 2);
+  assert.equal(docs.length, 4, "more pages are compared than returned");
+  assert.ok(!docs.join().includes("ABCDEFGHIJKLMNOP"), "keys are masked");
+  assert.deepEqual(hits.map((h) => [h.slug, h.section?.heading]), [["late", "Queue rules"], ["new", "Fresh queue"]]);
+  reranked.rerank = async () => { throw new Error("down"); };
+  assert.equal((await hybridSearch(db, reranked, "queue"))[0].slug, "queue-one", "falls back to the blended order");
 });
 
 test("pasted keys are masked before text is sent", async () => {
@@ -129,6 +150,12 @@ test("Bedrock requests: shape, order, and retry when throttled", async () => {
   try {
     const out = await bedrockEmbedder("k", "us-west-2")!.embed(["0", "1", "2", "3", "4", "5", "6"]);
     assert.deepEqual(out.map((v) => v[0]), [0, 1, 2, 3, 4, 5, 6]);
+    globalThis.fetch = (async (url: string, init: any) => {
+      assert.match(url, /us-east-1.*\/model\/cohere\.rerank-v3-5%3A0\/invoke$/);
+      assert.deepEqual(JSON.parse(init.body), { api_version: 2, query: "q", documents: ["a", "b"], top_n: 2 });
+      return Response.json({ results: [{ index: 1, relevance_score: 0.8 }, { index: 0, relevance_score: 0.2 }] });
+    }) as typeof fetch;
+    assert.deepEqual(await bedrockEmbedder("k", "us-east-1")!.rerank!("q", ["a", "b"]), [0.2, 0.8]);
     globalThis.fetch = (async () => new Response("no access", { status: 403 })) as typeof fetch;
     await assert.rejects(bedrockEmbedder("k")!.embed(["x"]), /Bedrock 403: no access/);
   } finally {

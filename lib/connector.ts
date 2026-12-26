@@ -5,7 +5,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { Artifacts } from "./artifacts";
-import { blendedSearch } from "./vectors";
+import { hybridSearch } from "./vectors";
 import { findSecrets } from "../cli/secrets.mjs";
 import type { Db } from "./db";
 import type { Embedder } from "./embed";
@@ -127,13 +127,12 @@ export function createConnector(db: Db, base: string, embedder: Embedder | null 
     guard(async ({ query, project }) => {
       if (project && !(await wiki.findPage(slugify(project))))
         return text(`No project called "${project}". Use list_projects to see them.`, true);
-      const hits = await blendedSearch(db, embedder, query, 15, { project });
+      const hits = await hybridSearch(db, embedder, query, 15, { project });
       if (!hits.length) return text("No pages match.");
-      const sections = await wiki.matchingSections(query, hits.filter((h) => !h.section).map((h) => h.slug));
       return text(
         hits
           .map((h) => {
-            const s = h.section ?? sections.get(h.slug);
+            const s = h.section;
             return (
               `${h.title}${h.related ? " (related)" : h.partial ? " (matches some of the words)" : ""}\n  id: ${h.slug}\n` +
               (s ? `  section: ${s.heading} (offset: ${s.offset})\n` : "") +

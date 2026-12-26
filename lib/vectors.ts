@@ -1,5 +1,5 @@
-// Search by meaning. Every page is split into passages with a vector each. Results are blended with keyword search,
-// which is still better for exact names and codes.
+// Hybrid search. Every page is split into passages with a vector each, to search by meaning. Results are blended with
+// keyword search, which is still better for exact names and codes, then reranked.
 import { createHash } from "node:crypto";
 import { redactSecrets } from "../cli/secrets.mjs";
 import type { Db } from "./db";
@@ -166,36 +166,65 @@ export class Vectors {
   }
 }
 
-export type BlendedHit = SearchHit & { section?: Section };
+export type FoundHit = SearchHit & { section?: Section };
+
+/** How many pages are compared closely before the list is cut to the size asked for. */
+const CANDIDATES = 30;
+
+const warn = (what: string) => (err: unknown) => {
+  console.error(`${what}:`, err instanceof Error ? err.message : err);
+  return null;
+};
 
 /**
- * Keyword and meaning together. Each list votes by position, so a page near the top of both wins.
- * Without an embedder, or if it's down, this is plain keyword search.
+ * Hybrid search. Keyword and vector results are blended, then a reranker reads the best passage of each page next to
+ * the query and puts them in order. Each step is optional: without an embedder, or if Bedrock is down, you get what
+ * the steps before it found.
  */
-export async function blendedSearch(db: Db, embedder: Embedder | null, query: string, limit = 30, opts: { project?: string } = {}): Promise<BlendedHit[]> {
+export async function hybridSearch(db: Db, embedder: Embedder | null, query: string, limit = 30, opts: { project?: string } = {}): Promise<FoundHit[]> {
+  const wiki = new Wiki(db);
+  const pool = Math.max(limit, CANDIDATES);
   const [words, meaning] = await Promise.all([
-    new Wiki(db).search(query, limit, opts),
-    embedder
-      ? new Vectors(db, embedder).search(query, limit, opts).catch((err) => {
-          console.error("Vector search failed, using keywords only:", err instanceof Error ? err.message : err);
-          return [];
-        })
-      : [],
+    wiki.search(query, pool, opts),
+    embedder ? new Vectors(db, embedder).search(query, pool, opts).catch(warn("Vector search failed, using keywords only")) : null,
   ]);
-  if (!meaning.length) return words;
-  const merged = new Map<string, { hit: BlendedHit; score: number }>();
+
+  // Each list votes by position, so a page near the top of both wins.
+  const merged = new Map<string, { hit: FoundHit; score: number; passage?: string }>();
   words.forEach((hit, i) => merged.set(hit.slug, { hit, score: (hit.partial ? 0.5 : 1) / (60 + i) }));
-  meaning.forEach((m, i) => {
+  (meaning ?? []).forEach((m, i) => {
     const score = 1 / (60 + i);
     const section = m.heading ? { heading: m.heading, offset: m.start } : undefined;
     const seen = merged.get(m.slug);
     if (seen) {
       seen.score += score;
+      seen.passage = m.content;
       seen.hit = { ...seen.hit, section };
     } else {
       const snippet = m.content.replace(/\s+/g, " ").trim().slice(0, 240);
-      merged.set(m.slug, { hit: { slug: m.slug, title: m.title, updated_at: m.updated_at, snippet, partial: false, related: true, section }, score });
+      merged.set(m.slug, {
+        hit: { slug: m.slug, title: m.title, updated_at: m.updated_at, snippet, partial: false, related: true, section },
+        score,
+        passage: m.content,
+      });
     }
   });
-  return [...merged.values()].sort((a, b) => b.score - a.score).slice(0, limit).map((m) => m.hit);
+  const found = [...merged.values()].sort((a, b) => b.score - a.score).slice(0, pool);
+
+  const located = await wiki.passages(query, found.filter((f) => f.passage === undefined).map((f) => f.hit.slug));
+  for (const f of found) {
+    const p = located.get(f.hit.slug);
+    if (!p) continue;
+    f.passage = p.text;
+    f.hit = { ...f.hit, section: p.section };
+  }
+
+  const { text } = parseQuery(query);
+  if (embedder?.rerank && text && found.length > 1) {
+    const documents = found.map((f) => redactSecrets(`${f.hit.title}\n\n${f.passage ?? ""}`));
+    const scores = await embedder.rerank(text.slice(0, 2000), documents).catch(warn("Reranking failed, using the blended order"));
+    // Sorting is stable, so ties keep the blended order.
+    if (scores) return found.map((f, i) => ({ hit: f.hit, score: scores[i] })).sort((a, b) => b.score - a.score).slice(0, limit).map((f) => f.hit);
+  }
+  return found.slice(0, limit).map((f) => f.hit);
 }

@@ -7,7 +7,7 @@ import { bedrockEmbedder } from "./embed";
 import { Notes } from "./notes";
 import { OAuth } from "./oauth";
 import { Posts } from "./posts";
-import { blendedSearch, Vectors } from "./vectors";
+import { hybridSearch, Vectors } from "./vectors";
 import { Wiki, WikiError } from "./wiki";
 
 export function getWiki(): Wiki {
@@ -20,7 +20,7 @@ export const getNotes = () => new Notes(pgDb(getPool()));
 export const getOAuth = () => new OAuth(pgDb(getPool()));
 export const getPosts = () => new Posts(pgDb(getPool()));
 
-export const searchWiki = (query: string) => blendedSearch(pgDb(getPool()), bedrockEmbedder(), query);
+export const searchWiki = (query: string) => hybridSearch(pgDb(getPool()), bedrockEmbedder(), query);
 
 /**
  * Update the vectors of changed pages once the response has gone out, so saving isn't slowed down or broken by it.

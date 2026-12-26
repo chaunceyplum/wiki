@@ -127,12 +127,12 @@ Lets you say "save this to my wiki" in any Claude chat. Claude can also search a
 Finds pages by meaning, not only by their words. Off until you set a key.
 
 1. Run `npm run db:migrate`. It turns on `pgvector` and adds two tables.
-2. Create a long-term **Amazon Bedrock API key** and set `BEDROCK_API_KEY` in `.env.local` and on your host. Limit it to `amazon.titan-embed-text-v2:0` if you can.
+2. Create a long-term **Amazon Bedrock API key** and set `BEDROCK_API_KEY` in `.env.local` and on your host. It needs access to `amazon.titan-embed-text-v2:0` and `cohere.rerank-v3-5:0`; limit it to those if you can.
 3. Run `npm run db:embed` once to do every existing page.
 
 - **What's stored:** every page, including synced files and conversations, split into passages with a 1,024-number vector each. Blog posts aren't included, since they're copies.
 - **Keeping up:** saved pages are updated right after the response, and only changed passages are sent again. Anything missed is picked up after the next save or by `db:embed`.
-- **Search** blends both kinds of results. If Bedrock is slow or down, you get keyword results.
+- **Search** is hybrid: keyword and vector results are blended, then Cohere Rerank compares the best passage of up to 30 pages with your query and sets the final order. If reranking fails you get the blended order, and if Bedrock is down you get keyword results.
 - **Privacy:** page text and searches go to Bedrock in your AWS account. Text that looks like a key or password is masked first.
 - **Tuning:** `npm run db:embed -- --try "your question"` shows the closest passages and their scores. The cutoff is `MIN_SIMILARITY` in `lib/vectors.ts`.
 
@@ -162,7 +162,7 @@ sed 's/WIKI_HOST/wiki.example.com/' /path/to/wiki/portfolio/blog.patch | git app
 | | |
 |---|---|
 | `npm run dev` | Dev server |
-| `npm test` | Data-layer and markdown tests on PGlite, and the sync hooks against a stand-in server (58 tests) |
+| `npm test` | Data-layer and markdown tests on PGlite, and the sync hooks against a stand-in server (59 tests) |
 | `npm run typecheck` | TypeScript |
 | `npm run build && npm start` | Production build (`output: "standalone"`). `npm start` reads env vars from the environment, not from `.env.local` |
 | `npm run db:migrate` | Apply `db/schema.sql` (idempotent) and seed if empty |
@@ -197,8 +197,8 @@ lib/connector.ts     the tools Claude gets at /mcp
 lib/oauth.ts         sign-in for the connector
 lib/posts.ts         blog drafts, versions, publish checks
 lib/notes.ts         page summaries and story ideas
-lib/vectors.ts       passages, vectors and blended search
-lib/embed.ts         Bedrock embeddings
+lib/vectors.ts       passages, vectors and hybrid search
+lib/embed.ts         Bedrock embeddings and reranking
 lib/html.ts          HTML artifacts to Markdown
 app/blog/            the public blog
 cli/                 wiki-sync: hooks, transcript reader, backfill, drafts

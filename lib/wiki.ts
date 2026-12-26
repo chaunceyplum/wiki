@@ -194,16 +194,17 @@ export class Wiki {
     return [...hits, ...partial];
   }
 
-  /** The part of each page that best matches a search, for a reader who would rather not open the whole page. */
-  async matchingSections(query: string, slugs: string[]): Promise<Map<string, Section>> {
+  /** The part of each page that best matches a search. Without a matching heading, it's the start of the page. */
+  async passages(query: string, slugs: string[], length = 2000): Promise<Map<string, { section?: Section; text: string }>> {
     const { text } = parseQuery(query);
     const rows = await this.db.query<{ slug: string; body: string }>(`SELECT slug, body FROM public.pages WHERE slug = ANY($1)`, [slugs]);
-    const out = new Map<string, Section>();
-    for (const { slug, body } of rows) {
-      const s = bestSection(body, text);
-      if (s) out.set(slug, s);
-    }
-    return out;
+    return new Map(
+      rows.map(({ slug, body }) => {
+        const section = bestSection(body, text) ?? undefined;
+        const start = section?.offset ?? 0;
+        return [slug, { section, text: body.slice(start, start + length) }];
+      }),
+    );
   }
 
   async tagCounts() {
