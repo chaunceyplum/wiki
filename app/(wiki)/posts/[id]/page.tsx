@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getPosts } from "@/lib/server";
+import { blogUrl } from "@/lib/blog";
 import { isWriting, reviewPost } from "@/lib/posts";
 import { WikiError } from "@/lib/wiki";
 import { PostEditor } from "@/components/PostEditor";
@@ -26,7 +27,7 @@ export default async function PostPage({ params }: { params: Promise<{ id: strin
           <p className="notice">Kimi K2.5 wrote this, because Claude wasn&apos;t available. It can add details that weren&apos;t in your notes, so check each fact before you publish.</p>
         </div>
       )}
-      <PostEditor key={`${post.id}-${writing}`} post={post} review={reviewPost(post)} writing={writing} />
+      <PostEditor key={`${post.id}-${writing}`} post={post} review={reviewPost(post)} writing={writing} url={`${blogUrl()}/${post.slug}`} />
       {revisions.length > 1 && <PostHistory postId={post.id} revisions={revisions} />}
       {post.source_slugs.length > 0 && (
         <p className="editor muted small">

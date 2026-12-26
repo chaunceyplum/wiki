@@ -5,9 +5,9 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Markdown } from "@/components/Markdown";
 import { PaneSwitch, type Pane } from "@/components/PaneSwitch";
-import { linkedInText, publicMarkdown, type Post, type Review } from "@/lib/posts";
+import { linkedInPost, publicMarkdown, type Post, type Review } from "@/lib/posts";
 
-export function PostEditor({ post, review, writing }: { post: Post; review: Review; writing: boolean }) {
+export function PostEditor({ post, review, writing, url }: { post: Post; review: Review; writing: boolean; url: string }) {
   const router = useRouter();
   const saved = { title: post.title, summary: post.summary, tags: post.tags.join(", "), body: post.body };
   const [form, setForm] = useState(saved);
@@ -18,6 +18,7 @@ export function PostEditor({ post, review, writing }: { post: Post; review: Revi
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
   const live = post.status === "published";
+  const linkedIn = linkedInPost(form.body, url);
   const dirty = (Object.keys(saved) as (keyof typeof saved)[]).some((k) => form[k] !== saved[k]);
 
   useEffect(() => {
@@ -40,8 +41,8 @@ export function PostEditor({ post, review, writing }: { post: Post; review: Revi
 
   async function copy() {
     try {
-      await navigator.clipboard.writeText(linkedInText(form.body));
-      setMessage({ text: "Copied. Paste it into LinkedIn." });
+      await navigator.clipboard.writeText(linkedIn.text);
+      setMessage({ text: linkedIn.whole ? "Copied. Paste it into LinkedIn." : `Copied the opening and a link.${live ? "" : " The link works once you publish."}` });
     } catch {
       setMessage({ text: "Your browser blocked copying", error: true });
     }
@@ -98,7 +99,7 @@ export function PostEditor({ post, review, writing }: { post: Post; review: Revi
     );
   }
 
-  const length = linkedInText(form.body).length;
+  const words = form.body.split(/\s+/).filter(Boolean).length;
   return (
     <div className="editor">
       <div className="editor-toolbar">
@@ -150,7 +151,9 @@ export function PostEditor({ post, review, writing }: { post: Post; review: Revi
 
       <div className="editor-footer post-footer">
         <div className="editor-secondary">
-          <span className={`small ${length > 3000 ? "error" : "muted"}`}>{length.toLocaleString()} of LinkedIn&apos;s 3,000 characters</span>
+          <span className="small muted">
+            {words.toLocaleString()} words{linkedIn.whole ? "" : ". LinkedIn gets the opening and a link"}
+          </span>
           <button className="btn-ghost" disabled={!form.body.trim()} onClick={copy}>
             Copy for LinkedIn
           </button>

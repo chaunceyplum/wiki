@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { pgliteDb } from "./pglite";
-import { isWriting, linkedInText, Posts, reviewPost } from "../lib/posts";
+import { isWriting, linkedInPost, linkedInText, Posts, reviewPost } from "../lib/posts";
 import { numbersNotIn } from "../lib/facts";
 import { scrub } from "../lib/scrub";
 import { Notes } from "../lib/notes";
@@ -107,6 +107,17 @@ test("placeholders block publishing, and LinkedIn gets plain text", () => {
   );
 });
 
+test("a post too long for LinkedIn becomes its opening and a link", () => {
+  const url = "https://x.test/blog/p";
+  assert.deepEqual(linkedInPost("Short.\n\n## More\n\nText.", url), { text: "Short.\n\nMore\n\nText.", whole: true });
+  const rest = `## More\n\n${"word ".repeat(700)}`;
+  assert.deepEqual(linkedInPost(`One **bold**.\n\nTwo.\n\n${rest}`, url), { text: `One bold.\n\nTwo.\n\nFull post: ${url}`, whole: false });
+  for (const body of [rest, "x".repeat(5000), `Kept.\n\n${"y ".repeat(2000)}`]) {
+    const { text } = linkedInPost(body, url);
+    assert.ok(text.length <= 3000 && text.endsWith(url) && text.length > url.length + 13, text.slice(0, 50));
+  }
+});
+
 test("the author's own description shapes the voice, and is only sent when set", async () => {
   const { db } = await setup();
   const systems: string[] = [];
@@ -114,6 +125,7 @@ test("the author's own description shapes the voice, and is only sent when set",
   await (await new Writer(db, model, TERMS, "Dry humour, from Leeds").start({ page: "acme-queue", source: "x" })).run();
   assert.match(systems[0], /<author>\nDry humour, from Leeds\n<\/author>/);
   assert.match(systems[0], /properly technical/);
+  assert.match(systems[0], /Why the obvious fix falls short/);
   assert.ok(!systemPrompt("").includes("<author>"));
 });
 

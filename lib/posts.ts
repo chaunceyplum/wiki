@@ -69,6 +69,23 @@ export const linkedInText = (body: string) =>
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
+export const LINKEDIN_MAX = 3000;
+
+/** The whole post when LinkedIn has room for it. Otherwise what comes before the first heading, and a link to the rest. */
+export function linkedInPost(body: string, url: string): { text: string; whole: boolean } {
+  const all = linkedInText(body);
+  if (all.length <= LINKEDIN_MAX) return { text: all, whole: true };
+  const link = `\n\nFull post: ${url}`;
+  const opening = linkedInText(body.split(/^#{1,6}\s/m).find((s) => s.trim()) ?? "");
+  let text = "";
+  for (const p of opening.split("\n\n")) {
+    const next = text ? `${text}\n\n${p}` : p;
+    if (next.length + link.length > LINKEDIN_MAX) break;
+    text = next;
+  }
+  return { text: (text || opening.slice(0, LINKEDIN_MAX - link.length)) + link, whole: false };
+}
+
 /** revision_id is computed, so it's selected along with the row. */
 const COLUMNS = `*, (SELECT max(r.id) FROM public.post_revisions r WHERE r.post_id = posts.id) AS revision_id`;
 

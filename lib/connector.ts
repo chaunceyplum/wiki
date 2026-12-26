@@ -13,7 +13,7 @@ import { Notes, type PageNote } from "./notes";
 import { type Post, type PostInput, Posts, reviewPost } from "./posts";
 import { normalizeTags, slugify } from "./slug";
 import { Wiki, WikiError } from "./wiki";
-import { VOICE } from "./voice";
+import { PROBLEM_FIRST, VOICE } from "./voice";
 
 const DEFAULT_PROJECT = "Claude Chats";
 const PAGE_CHARS = 60_000;
@@ -226,7 +226,7 @@ export function createConnector(db: Db, base: string, embedder: Embedder | null 
         page: z.string().min(1).max(200).describe("Page id"),
         summary: z.string().min(1).max(500).optional().describe("One or two plain sentences"),
         angles: z.array(z.string().min(1).max(200)).max(5).optional()
-          .describe("Specific post ideas the page supports: a decision, a problem and its fix, a before and after"),
+          .describe("Specific post ideas the page supports. Word each as a problem a marketing or data team would recognize and what solved it, not as a system to describe"),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -302,8 +302,8 @@ export function createConnector(db: Db, base: string, embedder: Embedder | null 
       description:
         "Add a blog post draft for the user to review. It stays private until they publish it themselves. Read the source " +
         "pages first and claim only what they support; mark missing details as [TODO: ...]. Unless the user says " +
-        "otherwise, leave out client, employer and colleague names, and internal URLs, account names and metrics.\n\nVoice:\n" +
-        VOICE,
+        "otherwise, leave out client, employer and colleague names, and internal URLs, account names and metrics.\n\n" +
+        `${PROBLEM_FIRST}\n\nAim for 600 to 1,000 words, with an opening that makes sense on its own and then sections under specific headings.\n\nVoice:\n${VOICE}`,
       inputSchema: {
         title: z.string().min(1).max(150),
         ...draftFields,
@@ -325,7 +325,7 @@ export function createConnector(db: Db, base: string, embedder: Embedder | null 
     {
       title: "Revise blog draft",
       description:
-        "Change a draft. Call read_post first and pass its version, so the user's own edits aren't overwritten. Fields " +
+        "Change a draft, keeping to the guidance in create_draft. Call read_post first and pass its version, so the user's own edits aren't overwritten. Fields " +
         "you leave out keep their value; body replaces the whole text. Earlier versions are kept. Published posts can't be changed.",
       inputSchema: {
         id: z.number().int().positive(),
