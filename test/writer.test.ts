@@ -33,11 +33,11 @@ test("scrub takes out names, however they're written, and leaves other words", (
 test("scrub takes out links, emails, ids and keys, and keeps code readable", () => {
   const out = scrub(
     "[Docs](https://x.test/a_(b)) https://a.b/c?d=1 s3://bucket/key me.x@corp.co.uk arn:aws:iam::123456789012:user/x 10.0.0.12 " +
-      "account 537313371052 id 3f2504e0-4f89-11d3-9a0c-0305e82c3301 tenant.adobe.com [[Secret Page|label]] AKIA" + "ABCDEFGHIJKLMNOP " +
+      "account 111122223333 id 3f2504e0-4f89-11d3-9a0c-0305e82c3301 tenant.adobe.com [[Secret Page|label]] AKIA" + "ABCDEFGHIJKLMNOP " +
       "_satellite.getVar('x') app.py v1.2.3 in 2026, 50 million",
     [],
   );
-  assert.ok(!/x\.test|bucket|corp\.co|1234567|5373|3f2504|10\.0\.0|adobe\.com|Secret Page|ABCDEFGH/.test(out), out);
+  assert.ok(!/x\.test|bucket|corp\.co|1234567|1111222|3f2504|10\.0\.0|adobe\.com|Secret Page|ABCDEFGH/.test(out), out);
   assert.match(out, /^Docs \[link\]/);
   assert.match(out, /label .*_satellite\.getVar\('x'\) app\.py v1\.2\.3 in 2026, 50 million$/);
 });
