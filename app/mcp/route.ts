@@ -1,6 +1,7 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { createConnector } from "@/lib/connector";
 import { getPool, pgDb } from "@/lib/db";
+import { bedrockEmbedder } from "@/lib/embed";
 import { baseUrl } from "@/lib/oauth";
 import { getOAuth, handle } from "@/lib/server";
 
@@ -21,7 +22,7 @@ export const POST = handle(async (req: Request) => {
       },
     );
   }
-  const server = createConnector(pgDb(getPool()), base);
+  const server = createConnector(pgDb(getPool()), base, bedrockEmbedder());
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);
   return transport.handleRequest(req);

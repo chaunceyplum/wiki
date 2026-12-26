@@ -38,7 +38,7 @@ npm run dev                    # http://localhost:3000
 
 **RDS notes**
 
-- The tables are `pages`, `revisions`, `links`, `artifacts`, `conversations`, `turns`, `posts`, `post_revisions`, `page_notes`, `oauth_codes` and `oauth_grants`, in the `public` schema. Use a database of its own, because those names are easy to clash with. `db:migrate` stops without changing anything if other tables already use them.
+- The tables are `pages`, `revisions`, `links`, `artifacts`, `conversations`, `turns`, `posts`, `post_revisions`, `page_notes`, `page_chunks`, `page_vectors`, `oauth_codes` and `oauth_grants`, in the `public` schema. Use a database of its own, because those names are easy to clash with. `db:migrate` stops without changing anything if other tables already use them.
 - The DB user needs `CREATE` on the `public` schema to run the migration, and should own the tables.
 - TLS: set `DATABASE_SSL=verify` and `DATABASE_CA_PATH` to the [RDS CA bundle](https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem) to verify the server certificate. The default `require` encrypts but doesn't verify. Leave `sslmode` out of the URL.
 - `DATABASE_POOL_MAX` (default 5) caps connections, since RDS connection slots are shared with your other projects.
@@ -109,7 +109,7 @@ Lets you say "save this to my wiki" in any Claude chat. Claude can also search a
 | Tool | What it does |
 |---|---|
 | `save_page` | Saves Markdown, HTML, SVG or Mermaid as a page. Replaces an earlier one only with `update: true` |
-| `search_wiki` | Full-text search, with the best-matching section of each page |
+| `search_wiki` | Search by keyword and, if set up, by meaning, with the best-matching section of each page |
 | `read_page` | One page in full |
 | `list_projects` | Projects, or the pages in one with their summaries |
 | `list_stories` | Pages with blog ideas, or pages that still need a summary |
@@ -121,6 +121,20 @@ Lets you say "save this to my wiki" in any Claude chat. Claude can also search a
 - **Nothing is automatic.** Claude saves only when you ask, because chats have no hooks.
 - **Disconnect** any time under **Connected apps**. Changing `WIKI_PASSWORD` doesn't disconnect apps, so do it there too if the password leaked.
 - **How sign-in works:** OAuth 2.1 with PKCE. Sign-ins can only be sent back to claude.ai or claude.com. Access tokens last an hour, refresh tokens change on every use, and the database holds only hashes of them.
+
+## Vector search
+
+Finds pages by meaning, not only by their words. Off until you set a key.
+
+1. Run `npm run db:migrate`. It turns on `pgvector` and adds two tables.
+2. Create a long-term **Amazon Bedrock API key** and set `BEDROCK_API_KEY` in `.env.local` and on your host. It needs access to `amazon.titan-embed-text-v2:0` and `cohere.rerank-v3-5:0`; limit it to those if you can.
+3. Run `npm run db:embed` once to do every existing page.
+
+- **What's stored:** every page, including synced files and conversations, split into passages with a 1,024-number vector each. Blog posts aren't included, since they're copies.
+- **Keeping up:** saved pages are updated right after the response, and only changed passages are sent again. Anything missed is picked up after the next save or by `db:embed`.
+- **Search** is hybrid: keyword and vector results are blended, then Cohere Rerank compares the best passage of up to 30 pages with your query and sets the final order. If reranking fails you get the blended order, and if Bedrock is down you get keyword results.
+- **Privacy:** page text and searches go to Bedrock in your AWS account. Text that looks like a key or password is masked first.
+- **Tuning:** `npm run db:embed -- --try "your question"` shows the closest passages and their scores. The cutoff is `MIN_SIMILARITY` in `lib/vectors.ts`.
 
 ## Blog
 
@@ -148,7 +162,7 @@ sed 's/WIKI_HOST/wiki.example.com/' /path/to/wiki/portfolio/blog.patch | git app
 | | |
 |---|---|
 | `npm run dev` | Dev server |
-| `npm test` | Data-layer and markdown tests on PGlite, and the sync hooks against a stand-in server (51 tests) |
+| `npm test` | Data-layer and markdown tests on PGlite, and the sync hooks against a stand-in server (59 tests) |
 | `npm run typecheck` | TypeScript |
 | `npm run build && npm start` | Production build (`output: "standalone"`). `npm start` reads env vars from the environment, not from `.env.local` |
 | `npm run db:migrate` | Apply `db/schema.sql` (idempotent) and seed if empty |
@@ -183,6 +197,8 @@ lib/connector.ts     the tools Claude gets at /mcp
 lib/oauth.ts         sign-in for the connector
 lib/posts.ts         blog drafts, versions, publish checks
 lib/notes.ts         page summaries and story ideas
+lib/vectors.ts       passages, vectors and hybrid search
+lib/embed.ts         Bedrock embeddings and reranking
 lib/html.ts          HTML artifacts to Markdown
 app/blog/            the public blog
 cli/                 wiki-sync: hooks, transcript reader, backfill, drafts
@@ -200,5 +216,4 @@ test/                node:test suites running on PGlite
 
 ## Ideas for next
 
-- **Semantic search**: your RDS already has pgvector. Add an `embedding vector(1024)` column, embed on save with Voyage, and blend the vector score with `ts_rank`.
 - Image uploads to S3, Markdown export to a git repo, and a daily `pg_dump` of the database.
