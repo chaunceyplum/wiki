@@ -11,6 +11,15 @@ export interface NavPage {
 }
 
 export function Sidebar({ pages }: { pages: NavPage[] }) {
+  return (
+    <aside className="sidebar">
+      <SidebarNav pages={pages} />
+    </aside>
+  );
+}
+
+/** The sidebar's contents, also shown in the Browse sheet on phones. */
+export function SidebarNav({ pages }: { pages: NavPage[] }) {
   const pathname = usePathname();
   const current = pathname.startsWith("/wiki/") ? decodeURIComponent(pathname.split("/")[2] ?? "") : null;
 
@@ -72,7 +81,7 @@ export function Sidebar({ pages }: { pages: NavPage[] }) {
   );
 
   return (
-    <aside className="sidebar">
+    <>
       <nav className="sidebar-links">
         {navLink("/artifacts", "Artifacts")}
         {navLink("/conversations", "Conversations")}
@@ -87,6 +96,6 @@ export function Sidebar({ pages }: { pages: NavPage[] }) {
         Pages <span className="muted">{pages.length}</span>
       </div>
       <ul className="tree">{roots.map((p) => renderNode(p, 0))}</ul>
-    </aside>
+    </>
   );
 }

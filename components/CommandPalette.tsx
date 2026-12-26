@@ -5,6 +5,7 @@
 import MiniSearch from "minisearch";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { slugify } from "@/lib/slug";
 
 interface Item {
@@ -54,7 +55,8 @@ export function CommandPalette({ pages }: { pages: Item[] }) {
         setOpen(true);
       }
     };
-    const onOpen = () => setOpen(true);
+    // iOS only shows the keyboard if the input is focused during the tap itself, so render it right away.
+    const onOpen = () => flushSync(() => setOpen(true));
     window.addEventListener("keydown", onKey);
     window.addEventListener("wiki:open-palette", onOpen);
     return () => {
@@ -85,25 +87,30 @@ export function CommandPalette({ pages }: { pages: Item[] }) {
   return (
     <div className="palette-backdrop" onMouseDown={() => setOpen(false)}>
       <div className="palette" role="dialog" aria-label="Jump to page" onMouseDown={(e) => e.stopPropagation()}>
-        <input
-          ref={inputRef}
-          autoFocus
-          value={q}
-          placeholder="Jump to a page, search, or create…"
-          onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "ArrowDown") {
-              e.preventDefault();
-              setSel((s) => Math.min(s + 1, actions.length - 1));
-            } else if (e.key === "ArrowUp") {
-              e.preventDefault();
-              setSel((s) => Math.max(s - 1, 0));
-            } else if (e.key === "Enter" && actions[sel]) {
-              e.preventDefault();
-              run(actions[sel]);
-            } else if (e.key === "Escape") setOpen(false);
-          }}
-        />
+        <div className="palette-field">
+          <input
+            ref={inputRef}
+            autoFocus
+            value={q}
+            placeholder="Jump to a page, search, or create…"
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setSel((s) => Math.min(s + 1, actions.length - 1));
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setSel((s) => Math.max(s - 1, 0));
+              } else if (e.key === "Enter" && actions[sel]) {
+                e.preventDefault();
+                run(actions[sel]);
+              } else if (e.key === "Escape") setOpen(false);
+            }}
+          />
+          <button className="btn-link palette-cancel" onClick={() => setOpen(false)}>
+            Cancel
+          </button>
+        </div>
         <ul>
           {actions.map((a, i) => (
             <li
