@@ -252,9 +252,9 @@ export class Writer {
     return { model: this.model, terms: this.terms };
   }
 
-  /** Two published posts, to match how the author writes. */
+  /** Two published posts, to match how the author writes. Read each time, so an unpublished post is never sent. */
   private async samples(terms: string[]) {
-    const own = (await this.posts.published()).slice(0, 2).map((p) => scrub(p.body, terms).slice(0, 6000));
+    const own = (await this.posts.published(2)).map((p) => scrub(p.body, terms).slice(0, 6000));
     return own.map((s) => block("earlier_post_for_voice_only", s)).join("");
   }
 

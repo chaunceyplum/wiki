@@ -29,9 +29,17 @@ export function PostEditor({ post, review, writing }: { post: Post; review: Revi
 
   useEffect(() => {
     if (!writing) return;
-    const timer = setInterval(() => router.refresh(), 2500);
+    const timer = setInterval(async () => {
+      try {
+        const res = await fetch(`/api/posts/${post.id}/status`);
+        // Refresh on an error too, so a deleted post or an ended session shows up instead of waiting forever.
+        if (!res.ok || !(await res.json()).writing) router.refresh();
+      } catch {
+        // Offline. The next check tries again.
+      }
+    }, 2500);
     return () => clearInterval(timer);
-  }, [writing, router]);
+  }, [writing, router, post.id]);
 
   async function rewrite() {
     const note = prompt("What should change? Leave empty for a fresh take.");

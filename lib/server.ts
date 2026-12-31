@@ -1,4 +1,5 @@
 import "server-only";
+import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { after, NextResponse } from "next/server";
 import { getPool, pgDb } from "./db";
 import { Artifacts } from "./artifacts";
@@ -14,6 +15,21 @@ import { bedrockModel, Writer } from "./writer";
 export function getWiki(): Wiki {
   return new Wiki(pgDb(getPool()));
 }
+
+const NAV_TAG = "nav-pages";
+
+/**
+ * The page list for the sidebar and search box, which every wiki page shows. handle() clears it after each write;
+ * the 10 seconds covers changes made outside the app, such as by a script.
+ */
+export const listNavPages = unstable_cache(
+  async () => (await getWiki().listPages()).map(({ slug, title, parent_slug, tags }) => ({ slug, title, parent_slug, tags })),
+  [NAV_TAG],
+  { revalidate: 10, tags: [NAV_TAG] },
+);
+
+/** Rebuild the public blog on the next visit. Every post is included, since posts link to each other. */
+export const refreshBlog = () => revalidatePath("/blog", "layout");
 
 export const getArtifacts = () => new Artifacts(pgDb(getPool()));
 export const getConversations = () => new Conversations(pgDb(getPool()));
@@ -42,13 +58,16 @@ function indexAfterResponse() {
 
 /**
  * Wrap a route handler so WikiErrors become JSON responses with the right status.
- * Anything that isn't a plain read may have changed a page, so vectors are checked afterwards.
+ * Anything that isn't a plain read may have changed a page, so the page list is cleared and vectors are checked afterwards.
  */
 export function handle<A extends unknown[]>(fn: (...args: A) => Promise<Response>) {
   return async (...args: A): Promise<Response> => {
     try {
       const res = await fn(...args);
-      if (args[0] instanceof Request && args[0].method !== "GET") indexAfterResponse();
+      if (args[0] instanceof Request && args[0].method !== "GET") {
+        revalidateTag(NAV_TAG, { expire: 0 });
+        indexAfterResponse();
+      }
       return res;
     } catch (err) {
       if (err instanceof WikiError) {

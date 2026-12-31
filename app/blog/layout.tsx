@@ -2,8 +2,6 @@ import type { Metadata } from "next";
 import { blogTitle, blogUrl } from "@/lib/blog";
 import "./blog.css";
 
-export const dynamic = "force-dynamic";
-
 export async function generateMetadata(): Promise<Metadata> {
   return {
     metadataBase: new URL(blogUrl()),

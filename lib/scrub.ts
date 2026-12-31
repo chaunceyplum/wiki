@@ -6,7 +6,7 @@ import { redactSecrets } from "../cli/secrets.mjs";
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Matches a name with any punctuation or spacing between its words, so "Acme Corp" also finds acme-corp and AcmeCorp. */
-function namePattern(term: string): RegExp | null {
+function buildPattern(term: string): RegExp | null {
   const words = term.split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(escape);
   if (!words.length) return null;
   const name = words.join("[^\\p{L}\\p{N}]*");
@@ -14,6 +14,14 @@ function namePattern(term: string): RegExp | null {
   return words.join("").length >= 6
     ? new RegExp(`[\\p{L}\\p{N}]*${name}[\\p{L}\\p{N}]*`, "giu")
     : new RegExp(`(?<![\\p{L}\\p{N}])${name}(?![\\p{L}\\p{N}])`, "giu");
+}
+
+// Only ever passed to replace(), which starts from the beginning each time, so sharing a global pattern is safe.
+const patterns = new Map<string, RegExp | null>();
+function namePattern(term: string): RegExp | null {
+  let re = patterns.get(term);
+  if (re === undefined) patterns.set(term, (re = buildPattern(term)));
+  return re;
 }
 
 const SHAPES: [RegExp, string][] = [

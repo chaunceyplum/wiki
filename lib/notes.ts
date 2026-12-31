@@ -22,8 +22,8 @@ const SELECT = `
     SELECT p.id, p.slug, p.title, p.updated_at, coalesce(n.summary, '') AS summary, coalesce(n.angles, '{}') AS angles,
            (n.page_id IS NOT NULL AND n.revision_id IS DISTINCT FROM
              (SELECT max(r.id) FROM public.revisions r WHERE r.page_id = p.id)) AS stale,
-           CASE WHEN EXISTS (SELECT 1 FROM public.posts b WHERE p.slug = ANY(b.source_slugs) AND b.status = 'published') THEN 'published'
-                WHEN EXISTS (SELECT 1 FROM public.posts b WHERE p.slug = ANY(b.source_slugs)) THEN 'drafted'
+           CASE WHEN EXISTS (SELECT 1 FROM public.posts b WHERE b.source_slugs @> ARRAY[p.slug] AND b.status = 'published') THEN 'published'
+                WHEN EXISTS (SELECT 1 FROM public.posts b WHERE b.source_slugs @> ARRAY[p.slug]) THEN 'drafted'
                 WHEN cardinality(n.angles) > 0 THEN 'idea'
                 ELSE 'none' END AS status
     FROM public.pages p LEFT JOIN public.page_notes n ON n.page_id = p.id

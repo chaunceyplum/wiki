@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS public.pages (
 CREATE INDEX IF NOT EXISTS pages_parent_idx ON public.pages (parent_id);
 CREATE INDEX IF NOT EXISTS pages_tags_idx   ON public.pages USING gin (tags);
 CREATE INDEX IF NOT EXISTS pages_search_idx ON public.pages USING gin (search_vector);
+CREATE INDEX IF NOT EXISTS pages_title_lower_idx ON public.pages (lower(title));
 
 -- Title weighs most, then tags, then body.
 -- 'english' gives stemming (stitching ~ stitch); 'simple' keeps raw words so
@@ -99,6 +100,8 @@ CREATE TABLE IF NOT EXISTS public.posts (
 ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS writing_since timestamptz;
 ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS writing_error text;
 CREATE INDEX IF NOT EXISTS posts_public_idx ON public.posts (published_at DESC) WHERE status = 'published';
+-- Used by `source_slugs @> ARRAY[slug]`. `slug = ANY(source_slugs)` can't use it.
+CREATE INDEX IF NOT EXISTS posts_source_slugs_idx ON public.posts USING gin (source_slugs);
 
 -- Every saved version of a post, so a revision by Claude (or you) can be undone.
 CREATE TABLE IF NOT EXISTS public.post_revisions (

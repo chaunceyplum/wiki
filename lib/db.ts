@@ -51,19 +51,30 @@ function wrapClient(client: Pool | PoolClient): Db["query"] {
   return async (sql, params) => (await client.query(sql, params as any[])).rows;
 }
 
+/** A connection runs one query at a time, and pg 9 will refuse a second, so parallel queries in a transaction take turns. */
+export function oneAtATime(query: Db["query"]): Db["query"] {
+  let last: Promise<unknown> = Promise.resolve();
+  return (sql, params) => {
+    const next = last.then(() => query(sql, params));
+    last = next.catch(() => {});
+    return next as Promise<any[]>;
+  };
+}
+
 export function pgDb(pool: Pool): Db {
   return {
     query: wrapClient(pool),
     async tx(fn) {
       const client = await pool.connect();
+      const query = oneAtATime(wrapClient(client));
       try {
-        await client.query("BEGIN");
-        const inner: Db = { query: wrapClient(client), tx: (f) => f(inner) }; // nested = same tx
+        await query("BEGIN");
+        const inner: Db = { query, tx: (f) => f(inner) }; // nested = same tx
         const result = await fn(inner);
-        await client.query("COMMIT");
+        await query("COMMIT");
         return result;
       } catch (err) {
-        await client.query("ROLLBACK").catch(() => {});
+        await query("ROLLBACK").catch(() => {});
         throw err;
       } finally {
         client.release();

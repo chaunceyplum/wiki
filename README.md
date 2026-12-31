@@ -160,6 +160,8 @@ Opus 5.6 needs the account's Bedrock data retention mode set to `aws_review`, wh
 
 Public pages: `/blog`, `/blog/<slug>` and `/blog/rss.xml`. Everything else needs sign-in.
 
+Blog pages are cached. Publishing, unpublishing or saving a live post refreshes them; a change made straight in the database can take an hour to show. If the build can reach the database, the blog is built ahead of time.
+
 ### Serving it at chaunceyplummer.com/blog
 
 `portfolio/blog.patch` is for the Portfolio-2.0 repo. It adds a Blog link and proxy rules to `public/_redirects` (this assumes the site is hosted on Netlify). Replace `WIKI_HOST` first:
@@ -173,7 +175,7 @@ sed 's/WIKI_HOST/wiki.example.com/' /path/to/wiki/portfolio/blog.patch | git app
 | | |
 |---|---|
 | `npm run dev` | Dev server |
-| `npm test` | Data-layer and markdown tests on PGlite, and the sync hooks against a stand-in server (71 tests) |
+| `npm test` | Data-layer and markdown tests on PGlite, and the sync hooks against a stand-in server (73 tests) |
 | `npm run typecheck` | TypeScript |
 | `npm run build && npm start` | Production build (`output: "standalone"`). `npm start` reads env vars from the environment, not from `.env.local` |
 | `npm run db:migrate` | Apply `db/schema.sql` (idempotent) and seed if empty |

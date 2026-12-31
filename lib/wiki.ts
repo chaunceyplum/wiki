@@ -72,24 +72,20 @@ export class Wiki {
 
   async getPage(slug: string) {
     const page = await this.row(slug, this.db);
-    const [parent] = page.parent_id
-      ? await this.db.query<{ slug: string; title: string }>(`SELECT slug, title FROM public.pages WHERE id = $1`, [
-          page.parent_id,
-        ])
-      : [];
-    const children = await this.db.query<{ slug: string; title: string }>(
-      `SELECT slug, title FROM public.pages WHERE parent_id = $1 ORDER BY lower(title)`,
-      [page.id],
-    );
-    const backlinks = await this.db.query<{ slug: string; title: string }>(
-      `SELECT p.slug, p.title FROM public.links l JOIN public.pages p ON p.id = l.from_id
-       WHERE l.to_slug = $1 AND p.id <> $2 ORDER BY lower(p.title)`,
-      [page.slug, page.id],
-    );
-    const [rev] = await this.db.query<{ id: number | null; count: number }>(
-      `SELECT max(id) AS id, count(*)::int AS count FROM public.revisions WHERE page_id = $1`,
-      [page.id],
-    );
+    type Ref = { slug: string; title: string };
+    const [[parent], children, backlinks, [rev]] = await Promise.all([
+      page.parent_id ? this.db.query<Ref>(`SELECT slug, title FROM public.pages WHERE id = $1`, [page.parent_id]) : ([] as Ref[]),
+      this.db.query<Ref>(`SELECT slug, title FROM public.pages WHERE parent_id = $1 ORDER BY lower(title)`, [page.id]),
+      this.db.query<Ref>(
+        `SELECT p.slug, p.title FROM public.links l JOIN public.pages p ON p.id = l.from_id
+         WHERE l.to_slug = $1 AND p.id <> $2 ORDER BY lower(p.title)`,
+        [page.slug, page.id],
+      ),
+      this.db.query<{ id: number | null; count: number }>(
+        `SELECT max(id) AS id, count(*)::int AS count FROM public.revisions WHERE page_id = $1`,
+        [page.id],
+      ),
+    ]);
     return {
       ...page,
       parent: parent ?? null,
@@ -325,7 +321,7 @@ export class Wiki {
       if (renamed) {
         await this.rewriteInboundLinks(page.slug, title, page.id, db);
         // Posts remember which pages they came from by slug.
-        await db.query(`UPDATE public.posts SET source_slugs = array_replace(source_slugs, $1, $2) WHERE $1 = ANY(source_slugs)`, [
+        await db.query(`UPDATE public.posts SET source_slugs = array_replace(source_slugs, $1, $2) WHERE source_slugs @> ARRAY[$1]`, [
           page.slug,
           newSlug,
         ]);

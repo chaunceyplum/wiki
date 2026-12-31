@@ -113,8 +113,13 @@ export class Posts {
     return p;
   }
 
-  published(): Promise<Post[]> {
-    return this.db.query(`SELECT ${COLUMNS} FROM public.posts WHERE status = 'published' ORDER BY published_at DESC`);
+  /** Newest first. */
+  published(limit?: number): Promise<Post[]> {
+    return this.db.query(`SELECT ${COLUMNS} FROM public.posts WHERE status = 'published' ORDER BY published_at DESC LIMIT $1`, [limit ?? null]);
+  }
+
+  async publishedSlugs(): Promise<string[]> {
+    return (await this.db.query<{ slug: string }>(`SELECT slug FROM public.posts WHERE status = 'published'`)).map((r) => r.slug);
   }
 
   async publishedBySlug(slug: string): Promise<Post | null> {

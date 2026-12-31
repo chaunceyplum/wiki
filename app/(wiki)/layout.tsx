@@ -1,6 +1,6 @@
 import type { Viewport } from "next";
 import Link from "next/link";
-import { getWiki } from "@/lib/server";
+import { listNavPages } from "@/lib/server";
 import { authEnabled } from "@/lib/auth";
 import { Sidebar } from "@/components/Sidebar";
 import { MobileNav } from "@/components/MobileNav";
@@ -19,8 +19,7 @@ export const viewport: Viewport = {
 };
 
 export default async function WikiLayout({ children }: { children: React.ReactNode }) {
-  const pages = await getWiki().listPages();
-  const nav = pages.map((p) => ({ slug: p.slug, title: p.title, parent_slug: p.parent_slug, tags: p.tags }));
+  const nav = await listNavPages();
 
   return (
     <div className="shell">

@@ -1,14 +1,22 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { getPosts } from "@/lib/server";
+import { getPublishedPost, getPublishedSlugs } from "@/lib/blog-cache";
 import { publicMarkdown } from "@/lib/posts";
 import { blogUrl, postDate } from "@/lib/blog";
 import { Markdown } from "@/components/Markdown";
 
+export const revalidate = 3600;
+
 type Props = { params: Promise<{ slug: string }> };
 
+/** Built ahead of time when there's a database to read. Any other post is made on its first visit. */
+export async function generateStaticParams() {
+  if (!process.env.DATABASE_URL) return [];
+  return (await getPublishedSlugs()).map((slug) => ({ slug }));
+}
+
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const post = await getPosts().publishedBySlug((await params).slug);
+  const post = await getPublishedPost((await params).slug);
   if (!post) return { title: "Not found" };
   const url = `${blogUrl()}/${post.slug}`;
   const description = post.summary || undefined;
@@ -21,10 +29,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 export default async function BlogPost({ params }: Props) {
-  const posts = getPosts();
-  const post = await posts.publishedBySlug((await params).slug);
+  const post = await getPublishedPost((await params).slug);
   if (!post) notFound();
-  const slugs = (await posts.published()).map((p) => p.slug);
+  const slugs = await getPublishedSlugs();
   return (
     <article>
       <header className="post-header">

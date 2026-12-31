@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { Wiki, WikiError } from "../lib/wiki";
 import { extractLinks, rewriteLinks } from "../lib/markdown";
 import { pgliteDb } from "./pglite";
+import { oneAtATime } from "../lib/db";
+import { Posts } from "../lib/posts";
 
 let wiki: Wiki;
 before(async () => {
@@ -98,4 +100,39 @@ test("tags: counts and lookup", async () => {
   const counts = await wiki.tagCounts();
   assert.deepEqual(counts.find((t) => t.tag === "adobe"), { tag: "adobe", count: 1 });
   assert.deepEqual((await wiki.pagesByTag("Adobe")).map((p) => p.slug), ["alpha"]);
+});
+
+test("published slugs and the newest posts leave drafts out", async () => {
+  const before = process.env.BLOG_BLOCKED_TERMS;
+  process.env.BLOG_BLOCKED_TERMS = "none";
+  try {
+    const posts = new Posts(await pgliteDb());
+    for (const title of ["One", "Two", "Three"]) await posts.createDraft({ title, body: "Text." });
+    await posts.publish(1);
+    await posts.publish(2);
+    assert.deepEqual((await posts.publishedSlugs()).sort(), ["one", "two"]);
+    assert.equal((await posts.published()).length, 2);
+    assert.deepEqual((await posts.published(1)).map((p) => p.slug), ["two"]);
+    await posts.unpublish(2);
+    assert.deepEqual(await posts.publishedSlugs(), ["one"]);
+  } finally {
+    if (before === undefined) delete process.env.BLOG_BLOCKED_TERMS;
+    else process.env.BLOG_BLOCKED_TERMS = before;
+  }
+});
+
+test("parallel queries in a transaction take turns, and one failing doesn't stop the next", async () => {
+  let running = 0;
+  const seen: string[] = [];
+  const query = oneAtATime(async (sql) => {
+    assert.equal(running++, 0);
+    await new Promise((r) => setTimeout(r, 2));
+    running--;
+    seen.push(sql);
+    if (sql === "bad") throw new Error("bad");
+    return [];
+  });
+  const results = await Promise.allSettled([query("a"), query("bad"), query("c")]);
+  assert.deepEqual(results.map((r) => r.status), ["fulfilled", "rejected", "fulfilled"]);
+  assert.deepEqual(seen, ["a", "bad", "c"]);
 });
