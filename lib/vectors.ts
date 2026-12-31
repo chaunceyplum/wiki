@@ -51,6 +51,9 @@ export function chunk(body: string): Chunk[] {
   return out.filter((c) => c.content.trim());
 }
 
+/** Pages less alike than this aren't suggested. Higher than for a search, because whole pages share more than a few words do. */
+const MIN_RELATED = 0.35;
+
 const toSql = (v: number[]) => `[${v.join(",")}]`;
 
 export interface SemanticHit {
@@ -164,6 +167,45 @@ export class Vectors {
     for (const r of rows) if (r.similarity >= (opts.minSimilarity ?? MIN_SIMILARITY) && !best.has(r.slug)) best.set(r.slug, r);
     return [...best.values()].slice(0, limit);
   }
+}
+
+export interface RelatedPage {
+  slug: string;
+  title: string;
+  similarity: number;
+}
+
+/**
+ * Pages about the same things as this one, closest first. Uses the vectors already stored, so nothing is sent anywhere.
+ * Pages it's linked to in either direction, its parent and its subpages are left out, since the page shows them already.
+ */
+export async function relatedPages(db: Db, pageId: number, limit = 5, minSimilarity = MIN_RELATED): Promise<RelatedPage[]> {
+  const rows = await db.tx(async (tx) => {
+    // Keep looking past the page's own passages, which are the closest of all.
+    await tx.query(`SET LOCAL hnsw.iterative_scan = strict_order`);
+    return tx.query<RelatedPage>(
+      `WITH self AS (
+         SELECT p.id, p.slug, p.parent_id, v.model FROM public.pages p JOIN public.page_vectors v ON v.page_id = p.id
+         WHERE p.id = $1 AND btrim(p.body) <> ''
+       ), hidden AS (
+         SELECT id FROM self
+         UNION SELECT parent_id FROM self WHERE parent_id IS NOT NULL
+         UNION SELECT id FROM public.pages WHERE parent_id = $1
+         UNION SELECT from_id FROM public.links WHERE to_slug = (SELECT slug FROM self)
+         UNION SELECT q.id FROM public.links l JOIN public.pages q ON q.slug = l.to_slug WHERE l.from_id = $1
+       ), centre AS (
+         SELECT avg(embedding) AS v FROM public.page_chunks WHERE page_id = $1
+       )
+       SELECT p.slug, p.title, 1 - (c.embedding <=> (SELECT v FROM centre)) AS similarity
+       FROM public.page_chunks c JOIN public.pages p ON p.id = c.page_id JOIN public.page_vectors v ON v.page_id = p.id
+       WHERE v.model = (SELECT model FROM self) AND btrim(p.body) <> '' AND p.id NOT IN (SELECT id FROM hidden)
+       ORDER BY c.embedding <=> (SELECT v FROM centre) LIMIT $2`,
+      [pageId, limit * 20],
+    );
+  });
+  const best = new Map<string, RelatedPage>();
+  for (const r of rows) if (r.similarity >= minSimilarity && !best.has(r.slug)) best.set(r.slug, r);
+  return [...best.values()].slice(0, limit);
 }
 
 export type FoundHit = SearchHit & { section?: Section };

@@ -198,3 +198,18 @@ test("the sync token can add but not edit, publish or delete", () => {
   for (const [m, p] of [["POST", "/api/posts/1/publish"], ["PUT", "/api/posts/1"], ["DELETE", "/api/pages/a"], ["POST", "/api/pages"], ["GET", "/wiki/home"]])
     assert.ok(!tokenAllows(ok, m, p), `${m} ${p}`);
 });
+
+test("moving a synced page doesn't stop its updates, but editing it does", async () => {
+  const { wiki, artifacts } = await setup();
+  const f = { project: "p", path: "a.md" };
+  await artifacts.ingest({ ...f, content: "# A\none" });
+  await wiki.createPage({ title: "Elsewhere" });
+  const { body, revisionCount } = await wiki.getPage("a");
+  // As the editor sends it: every field, with only the parent changed.
+  const moved = await wiki.updatePage("a", { title: "A", body, tags: ["claude-code", "doc"], parentSlug: "elsewhere" });
+  assert.deepEqual([moved.parent?.slug, moved.revisionCount], ["elsewhere", revisionCount]);
+  assert.equal((await artifacts.ingest({ ...f, content: "# A\ntwo" })).status, "updated");
+  assert.equal((await wiki.getPage("a")).parent?.slug, "elsewhere", "and it stays where you put it");
+  await wiki.updatePage("a", { body: "mine", parentSlug: null });
+  assert.equal((await artifacts.ingest({ ...f, content: "# A\nthree" })).status, "held");
+});
