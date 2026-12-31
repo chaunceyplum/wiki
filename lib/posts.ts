@@ -69,6 +69,21 @@ export const linkedInText = (body: string) =>
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
+/** LinkedIn's limit for a post. */
+export const LINKEDIN_MAX = 3000;
+
+/**
+ * What to share on LinkedIn: the whole post if it fits, otherwise the opening (everything before the first heading),
+ * with hashtags and a link to the rest once it's public.
+ */
+export function linkedInPost(p: { body: string; tags: string[] }, url: string | null): { text: string; excerpt: boolean } {
+  const whole = linkedInText(p.body);
+  const opening = linkedInText(p.body.split(/^#{2,6}\s/m)[0]);
+  if (whole.length <= LINKEDIN_MAX || !opening || opening === whole) return { text: whole, excerpt: false };
+  const hashtags = p.tags.slice(0, 3).map((t) => `#${t.replace(/[^\p{L}\p{N}]/gu, "")}`).join(" ");
+  return { text: [opening, url && `Full post: ${url}`, hashtags].filter(Boolean).join("\n\n"), excerpt: true };
+}
+
 /** revision_id is computed, so it's selected along with the row. */
 const COLUMNS = `*, (SELECT max(r.id) FROM public.post_revisions r WHERE r.post_id = posts.id) AS revision_id`;
 

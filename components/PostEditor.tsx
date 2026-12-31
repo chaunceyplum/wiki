@@ -5,9 +5,9 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Markdown } from "@/components/Markdown";
 import { PaneSwitch, type Pane } from "@/components/PaneSwitch";
-import { linkedInText, publicMarkdown, type Post, type Review } from "@/lib/posts";
+import { LINKEDIN_MAX, linkedInPost, publicMarkdown, type Post, type Review } from "@/lib/posts";
 
-export function PostEditor({ post, review, writing }: { post: Post; review: Review; writing: boolean }) {
+export function PostEditor({ post, review, writing, url }: { post: Post; review: Review; writing: boolean; /** Public address, once published. */ url: string | null }) {
   const router = useRouter();
   const saved = { title: post.title, summary: post.summary, tags: post.tags.join(", "), body: post.body };
   const [form, setForm] = useState(saved);
@@ -38,10 +38,12 @@ export function PostEditor({ post, review, writing }: { post: Post; review: Revi
     if (note !== null) await call("/rewrite", "POST", { note }, "");
   }
 
+  const linkedIn = linkedInPost({ body: form.body, tags: form.tags.split(",").map((t) => t.trim()).filter(Boolean) }, url);
+
   async function copy() {
     try {
-      await navigator.clipboard.writeText(linkedInText(form.body));
-      setMessage({ text: "Copied. Paste it into LinkedIn." });
+      await navigator.clipboard.writeText(linkedIn.text);
+      setMessage({ text: !linkedIn.excerpt ? "Copied. Paste it into LinkedIn." : url ? "Copied the opening, with a link to the full post." : "Copied the opening. Publish first to include the link." });
     } catch {
       setMessage({ text: "Your browser blocked copying", error: true });
     }
@@ -98,7 +100,7 @@ export function PostEditor({ post, review, writing }: { post: Post; review: Revi
     );
   }
 
-  const length = linkedInText(form.body).length;
+  const length = linkedIn.text.length;
   return (
     <div className="editor">
       <div className="editor-toolbar">
@@ -150,7 +152,7 @@ export function PostEditor({ post, review, writing }: { post: Post; review: Revi
 
       <div className="editor-footer post-footer">
         <div className="editor-secondary">
-          <span className={`small ${length > 3000 ? "error" : "muted"}`}>{length.toLocaleString()} of LinkedIn&apos;s 3,000 characters</span>
+          <span className={`small ${length > LINKEDIN_MAX ? "error" : "muted"}`}>{linkedIn.excerpt && "LinkedIn gets the opening: "}{length.toLocaleString()} of {linkedIn.excerpt ? "its" : "LinkedIn's"} 3,000 characters</span>
           <button className="btn-ghost" disabled={!form.body.trim()} onClick={copy}>
             Copy for LinkedIn
           </button>

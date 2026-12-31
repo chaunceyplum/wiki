@@ -142,14 +142,14 @@ Posts are copies of wiki content, so editing a private page never changes the pu
 
 Claude does the writing: in a chat, in Claude Code, or from the **Draft post** button.
 
-**Draft post** writes a LinkedIn-style post on Bedrock, using `BEDROCK_API_KEY`. It tries Claude Opus 5.6, Opus 5.5, Sonnet 5.6 and then Kimi K2.5, skipping any that are blocked, busy or down. The draft's history says which one wrote it. The key's user needs `bedrock:InvokeModel` on `moonshotai.kimi-k2.5` and on each `us.anthropic.claude-...` model you want used.
+**Draft post** writes a 500 to 800 word blog post on Bedrock, using `BEDROCK_API_KEY`. It tries Claude Opus 5.6, Opus 5.5, Sonnet 5.6 and then Kimi K2.5, skipping any that are blocked, busy or down. The draft's history says which one wrote it. The key's user needs `bedrock:InvokeModel` on `moonshotai.kimi-k2.5` and on each `us.anthropic.claude-...` model you want used.
 
-Models can make up details. Kimi's drafts get a second pass against your notes, and any number that isn't in them is added to the draft as a `[TODO]`, which blocks publishing. Still check the facts yourself.
+Models can make up details. Every draft gets a second pass against your notes, by the model that wrote it, to take out invented details and overstated results. Any number that isn't in your notes is added to the draft as a `[TODO]`, which blocks publishing. So is a reminder to check the facts yourself if the second pass ran out of time: both have to fit in the 60 seconds a function gets. Still check the facts yourself.
 
 Opus 5.6 needs the account's Bedrock data retention mode set to `aws_review`, which lets AWS keep prompts for up to 30 days and review them. Until then it's skipped.
 
 - **Client details come out first,** on the server: names in `BLOG_BLOCKED_TERMS`, links, emails, IDs and keys. You see the exact text and can cut more before it's sent. List short forms too ("Acme Corp, Acme"). Names that aren't listed aren't caught.
-- **Rewrite** works from the draft, not the page. **Copy for LinkedIn** copies it as plain text.
+- **Rewrite** works from the draft, not the page. **Copy for LinkedIn** copies it as plain text. A post over LinkedIn's 3,000 characters is cut to its opening, the part before the first heading, with hashtags and a link once it's published.
 - `BLOG_VOICE` describes you and how posts should sound. It's sent with each draft, so it's a setting and not in the code. The shared style rules are in `lib/voice.ts`.
 - `BLOG_WRITER_MODEL` picks the model to start from. `us.anthropic.claude-opus-5-5` never uses Opus 5.6, and `moonshotai.kimi-k2.5` uses only Kimi.
 
@@ -173,7 +173,7 @@ sed 's/WIKI_HOST/wiki.example.com/' /path/to/wiki/portfolio/blog.patch | git app
 | | |
 |---|---|
 | `npm run dev` | Dev server |
-| `npm test` | Data-layer and markdown tests on PGlite, and the sync hooks against a stand-in server (71 tests) |
+| `npm test` | Data-layer and markdown tests on PGlite, and the sync hooks against a stand-in server (73 tests) |
 | `npm run typecheck` | TypeScript |
 | `npm run build && npm start` | Production build (`output: "standalone"`). `npm start` reads env vars from the environment, not from `.env.local` |
 | `npm run db:migrate` | Apply `db/schema.sql` (idempotent) and seed if empty |
@@ -207,7 +207,7 @@ lib/conversations.ts storing questions and answers, one page per session
 lib/connector.ts     the tools Claude gets at /mcp
 lib/oauth.ts         sign-in for the connector
 lib/posts.ts         blog drafts, versions, publish checks
-lib/writer.ts        LinkedIn-style drafts with Claude on Bedrock
+lib/writer.ts        blog drafts with Claude on Bedrock
 lib/scrub.ts         takes client details out before text is sent
 lib/notes.ts         page summaries and story ideas
 lib/vectors.ts       passages, vectors and hybrid search
