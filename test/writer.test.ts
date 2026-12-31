@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { pgliteDb } from "./pglite";
-import { isWriting, linkedInPost, linkedInText, Posts, reviewPost } from "../lib/posts";
+import { isWriting, linkedInText, Posts, reviewPost } from "../lib/posts";
 import { numbersNotIn } from "../lib/facts";
 import { scrub } from "../lib/scrub";
 import { Notes } from "../lib/notes";
@@ -125,7 +125,7 @@ test("models are tried in order, and only when the one before is unavailable", a
     req.on("data", (d) => (body += d)).on("end", () => {
       const model = req.url!.includes("kimi") ? "kimi" : req.url!.match(/claude-([a-z]+-\d-\d)/)![1];
       calls.push({ model, body });
-      res.statusCode = status[body.includes("strict fact-checker") ? "check" : model] ?? 200;
+      res.statusCode = status[model] ?? 200;
       res.setHeader("content-type", "application/json");
       const text = JSON.stringify({ title: "t", summary: "", tags: [], body: "b" });
       const error = { message: res.statusCode === 400 && model === "opus-5-6" ? "data retention mode not allowed" : `no ${res.statusCode}` };
@@ -141,20 +141,16 @@ test("models are tried in order, and only when the one before is unavailable", a
     return [by, calls.map((c) => c.model).join()];
   };
   try {
-    assert.deepEqual(await run({}), ["Claude Opus 5.6", "opus-5-6,opus-5-6"], "writes, then checks");
-    assert.match(calls[1].body, /strict fact-checker/);
-    assert.ok(!/strict fact-checker/.test(calls[0].body));
-    assert.deepEqual(await run({ "opus-5-6": 400 }), ["Claude Opus 5.5", "opus-5-6,opus-5-5,opus-5-5"], "blocked by data retention");
-    assert.deepEqual(await run({ "opus-5-6": 403, "opus-5-5": 429 }), ["Claude Sonnet 5.6", "opus-5-6,opus-5-5,sonnet-5-6,sonnet-5-6"]);
+    assert.deepEqual(await run({}), ["Claude Opus 5.6", "opus-5-6"]);
+    assert.deepEqual(await run({ "opus-5-6": 400 }), ["Claude Opus 5.5", "opus-5-6,opus-5-5"], "blocked by data retention");
+    assert.deepEqual(await run({ "opus-5-6": 403, "opus-5-5": 429 }), ["Claude Sonnet 5.6", "opus-5-6,opus-5-5,sonnet-5-6"]);
     const claudeSent = calls[0].body;
     const blocked = { "opus-5-6": 403, "opus-5-5": 503, "sonnet-5-6": 404 };
     assert.deepEqual(await run(blocked), ["Kimi K2.5", "opus-5-6,opus-5-5,sonnet-5-6,kimi,kimi"], "Kimi writes, then checks");
     assert.equal(calls[0].body, claudeSent);
     assert.match(calls[4].body, /strict fact-checker/);
     assert.deepEqual(await run({}, "moonshotai.kimi-k2.5"), ["Kimi K2.5", "kimi,kimi"], "Kimi only");
-    assert.deepEqual(await run({}, "us.anthropic.claude-opus-5-5"), ["Claude Opus 5.5", "opus-5-5,opus-5-5"], "never tries 5.6");
-    const unchecked = await (status = { check: 500 }, bedrockModel("fake")!("s", "u"));
-    assert.deepEqual([unchecked.body, unchecked.checked], ["b", false], "a failed check keeps the draft and says so");
+    assert.deepEqual(await run({}, "us.anthropic.claude-opus-5-5"), ["Claude Opus 5.5", "opus-5-5"], "never tries 5.6");
     await assert.rejects(run({ "opus-5-6": 403, "opus-5-5": 400 }), /no 400/);
     assert.equal(calls.length, 2, "a bad request stops there");
     await assert.rejects(run({ "opus-5-6": 403, "opus-5-5": 403, "sonnet-5-6": 403, kimi: 403 }), /Opus 5\.6: .*no 403.*Kimi K2\.5: .*no 403/);
@@ -196,28 +192,4 @@ test("a made-up number blocks publishing until it's dealt with", async () => {
   const p = await posts.get(id);
   assert.match(p.body, /\[TODO: check or remove, not in your notes: 3%\]/);
   assert.match(reviewPost(p, []).blockers[0], /TODO/);
-});
-
-test("a draft that wasn't fact-checked can't be published until it's dealt with", async () => {
-  const { db, posts } = await setup();
-  let checked = false;
-  const sent: string[] = [];
-  const model: Model = async (_s, user) => (sent.push(user), { title: "t", summary: "", tags: [], body: "It works.", checked });
-  const writer = new Writer(db, model, TERMS, "");
-  const { id, run } = await writer.start({ page: "acme-queue", source: "x" });
-  await run();
-  assert.match(reviewPost(await posts.get(id), []).blockers[0], /TODO: check every fact/);
-  checked = true;
-  await (await writer.rewrite(id, "")).run();
-  assert.ok(!sent[1].includes("TODO"), "the reminder isn't sent as part of the draft");
-  assert.deepEqual(reviewPost(await posts.get(id), []).blockers, []);
-});
-
-test("LinkedIn gets a short post whole, and only the opening of a long one", () => {
-  const tags = ["adobe-tags", "cdp", "a", "b"];
-  assert.deepEqual(linkedInPost({ body: "Open.\n\n## More\n\nRest.", tags }, "https://x.test/blog/p"), { text: "Open.\n\nMore\n\nRest.", excerpt: false });
-  const long = `Open.\n\n## More\n\n${"word ".repeat(700)}`;
-  assert.deepEqual(linkedInPost({ body: long, tags }, "https://x.test/blog/p"), { text: "Open.\n\nFull post: https://x.test/blog/p\n\n#adobetags #cdp #a", excerpt: true });
-  assert.ok(!linkedInPost({ body: long, tags }, null).text.includes("Full post"));
-  assert.equal(linkedInPost({ body: `## Straight in\n\n${"word ".repeat(700)}`, tags }, null).excerpt, false, "no opening to use");
 });

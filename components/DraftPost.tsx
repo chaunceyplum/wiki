@@ -50,7 +50,7 @@ export function DraftPostButton({ slug }: { slug: string }) {
         Draft post
       </button>
       <dialog ref={dialog} className="draft-dialog" aria-labelledby={`draft-${slug}`}>
-        <h2 id={`draft-${slug}`}>Draft a blog post</h2>
+        <h2 id={`draft-${slug}`}>Draft a LinkedIn-style post</h2>
         {!source && !error && <p className="muted">Taking out client details…</p>}
         {source && !source.ready && <p className="notice">{source.reason}</p>}
         {source?.ready && (
