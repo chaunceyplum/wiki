@@ -50,14 +50,14 @@ export function DraftPostButton({ slug }: { slug: string }) {
         Draft post
       </button>
       <dialog ref={dialog} className="draft-dialog" aria-labelledby={`draft-${slug}`}>
-        <h2 id={`draft-${slug}`}>Draft a LinkedIn-style post</h2>
+        <h2 id={`draft-${slug}`}>Draft a blog post</h2>
         {!source && !error && <p className="muted">Taking out client details…</p>}
         {source && !source.ready && <p className="notice">{source.reason}</p>}
         {source?.ready && (
           <>
             <label>
-              What should it focus on? (optional)
-              <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="The cost tradeoff, for people running Adobe Campaign" />
+              What problem should it solve, and for whom? (optional)
+              <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Leads exposed in the browser, for teams running Adobe Campaign" />
             </label>
             <label>
               This is what will be sent. Delete anything that still points to a client.
