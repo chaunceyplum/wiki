@@ -61,6 +61,7 @@ node ~/.claude/wiki-sync/wiki-sync.mjs backfill --dry-run   # check the list, th
 - **Only enabled repos sync.** Everything else is ignored, including plans written while working in those repos.
 - **What syncs:** Markdown, HTML, SVG and Mermaid files written with Claude's file tools, plus plans from `~/.claude/plans`. Files created by shell commands aren't seen by the hook; `backfill` picks them up. Build folders, changelogs and licenses are skipped, and `backfill` respects `.gitignore`.
 - **When:** at the end of each turn. If the wiki is unreachable, files wait and go with the next one (`flush` sends them now).
+- **Moving a page isn't an edit.** You can file a synced page under a different parent and it keeps updating.
 - **Your edits win.** If you edit a synced page and Claude later changes the file, your version stays and the page offers the new one.
 - **Deleted pages stay deleted.** Use `push FILE --force` to bring one back.
 - **Secrets:** files that look like they contain keys or passwords are refused, on your machine and again on the server. This catches common formats, not everything.
@@ -133,6 +134,7 @@ Finds pages by meaning, not only by their words. Off until you set a key.
 - **What's stored:** every page, including synced files and conversations, split into passages with a 1,024-number vector each. Blog posts aren't included, since they're copies.
 - **Keeping up:** saved pages are updated right after the response, and only changed passages are sent again. Anything missed is picked up after the next save or by `db:embed`.
 - **Search** is hybrid: keyword and vector results are blended, then Cohere Rerank compares the best passage of up to 30 pages with your query and sets the final order. If reranking fails you get the blended order, and if Bedrock is down you get keyword results.
+- **Related pages:** each page lists up to five others about the same things, at the bottom. It uses the stored vectors, so nothing more is sent. Pages it already links to, or that link to it, are left out. The cutoff is `MIN_RELATED` in `lib/vectors.ts`.
 - **Privacy:** page text and searches go to Bedrock in your AWS account. Text that looks like a key or password is masked first.
 - **Tuning:** `npm run db:embed -- --try "your question"` shows the closest passages and their scores. The cutoff is `MIN_SIMILARITY` in `lib/vectors.ts`.
 
@@ -173,7 +175,7 @@ sed 's/WIKI_HOST/wiki.example.com/' /path/to/wiki/portfolio/blog.patch | git app
 | | |
 |---|---|
 | `npm run dev` | Dev server |
-| `npm test` | Data-layer and markdown tests on PGlite, and the sync hooks against a stand-in server (71 tests) |
+| `npm test` | Data-layer and markdown tests on PGlite, and the sync hooks against a stand-in server (73 tests) |
 | `npm run typecheck` | TypeScript |
 | `npm run build && npm start` | Production build (`output: "standalone"`). `npm start` reads env vars from the environment, not from `.env.local` |
 | `npm run db:migrate` | Apply `db/schema.sql` (idempotent) and seed if empty |

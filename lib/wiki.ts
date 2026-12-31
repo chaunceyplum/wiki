@@ -314,14 +314,18 @@ export class Wiki {
         [newSlug, title, ownBody, tags, parentId, page.id],
       );
       await this.writeLinks(page.id, ownBody, db);
-      await this.addRevision(
-        page.id,
-        title,
-        ownBody,
-        tags,
-        input.message || (renamed ? `Renamed from "${page.title}"` : ""),
-        db,
-      );
+      // History doesn't record where a page sits, so moving it isn't a new version. A version would also look like an edit
+      // of the text, and hold back later updates to a synced page.
+      const moved = title === page.title && ownBody === page.body && tags.join(",") === page.tags.join(",");
+      if (!moved)
+        await this.addRevision(
+          page.id,
+          title,
+          ownBody,
+          tags,
+          input.message || (renamed ? `Renamed from "${page.title}"` : ""),
+          db,
+        );
       if (renamed) {
         await this.rewriteInboundLinks(page.slug, title, page.id, db);
         // Posts remember which pages they came from by slug.

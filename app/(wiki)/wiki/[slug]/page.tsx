@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { getArtifacts, getNotes, getWiki } from "@/lib/server";
+import { getArtifacts, getNotes, getRelated, getWiki } from "@/lib/server";
 import { ArtifactPanel } from "@/components/ArtifactPanel";
 import { DraftPostButton } from "@/components/DraftPost";
 import { Markdown } from "@/components/Markdown";
@@ -43,10 +43,11 @@ export default async function PageView({ params }: Props) {
     );
   }
 
-  const [existing, artifact, note] = await Promise.all([
+  const [existing, artifact, note, related] = await Promise.all([
     wiki.allSlugs(),
     getArtifacts().forPage(page.id),
     getNotes().get(page.slug),
+    getRelated(page.id),
   ]);
   const framed = artifact?.format === "html" || artifact?.format === "svg";
 
@@ -105,7 +106,7 @@ export default async function PageView({ params }: Props) {
         </p>
       )}
 
-      {(page.children.length > 0 || page.backlinks.length > 0) && (
+      {(page.children.length > 0 || page.backlinks.length > 0 || related.length > 0) && (
         <footer className="page-footer">
           {page.children.length > 0 && (
             <section>
@@ -126,6 +127,18 @@ export default async function PageView({ params }: Props) {
                 {page.backlinks.map((b) => (
                   <li key={b.slug}>
                     <Link href={`/wiki/${b.slug}`}>{b.title}</Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {related.length > 0 && (
+            <section>
+              <h2>Related pages</h2>
+              <ul>
+                {related.map((r) => (
+                  <li key={r.slug}>
+                    <Link href={`/wiki/${r.slug}`}>{r.title}</Link>
                   </li>
                 ))}
               </ul>

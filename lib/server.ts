@@ -7,7 +7,7 @@ import { bedrockEmbedder } from "./embed";
 import { Notes } from "./notes";
 import { OAuth } from "./oauth";
 import { Posts } from "./posts";
-import { hybridSearch, Vectors } from "./vectors";
+import { hybridSearch, relatedPages, Vectors } from "./vectors";
 import { Wiki, WikiError } from "./wiki";
 import { bedrockModel, Writer } from "./writer";
 
@@ -23,6 +23,14 @@ export const getWriter = () => new Writer(pgDb(getPool()), bedrockModel());
 export const getPosts = () => new Posts(pgDb(getPool()));
 
 export const searchWiki = (query: string) => hybridSearch(pgDb(getPool()), bedrockEmbedder(), query);
+
+/** Suggestions are optional: a wiki without vector search has none, and an error never stops the page from showing. */
+export const getRelated = (pageId: number) =>
+  relatedPages(pgDb(getPool()), pageId).catch((err) => {
+    // 42P01: the vector tables were never set up.
+    if (err?.code !== "42P01") console.error("Couldn't find related pages:", err instanceof Error ? err.message : err);
+    return [];
+  });
 
 /**
  * Update the vectors of changed pages once the response has gone out, so saving isn't slowed down or broken by it.

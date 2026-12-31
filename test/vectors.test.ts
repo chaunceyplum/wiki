@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { pgliteDb } from "./pglite";
 import { bedrockEmbedder, DIMENSIONS, type Embedder } from "../lib/embed";
-import { hybridSearch, chunk, Vectors } from "../lib/vectors";
+import { hybridSearch, chunk, relatedPages, Vectors } from "../lib/vectors";
 import { Wiki } from "../lib/wiki";
 
 /** A stand-in model: one dimension per topic, so different words for the same thing point the same way. */
@@ -161,4 +161,27 @@ test("Bedrock requests: shape, order, and retry when throttled", async () => {
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+test("related pages are alike, and leave out what the page already shows", async () => {
+  const { db, embedder, wiki, vectors } = await setup();
+  await wiki.createPage({ title: "Area", body: "queue" });
+  const { id } = await wiki.createPage({ title: "Main", parentSlug: "area", body: `queue\n\n## More\n${long("filler")} queue\n\n[[Linked]]` });
+  await wiki.createPage({ title: "Child", parentSlug: "main", body: "queue" });
+  await wiki.createPage({ title: "Linked", body: "queue" });
+  await wiki.createPage({ title: "Backlink", body: "queue [[Main]]" });
+  await wiki.createPage({ title: "Queue folder" });
+  await wiki.createPage({ title: "Dinner", body: "soup" });
+  await wiki.createPage({ title: "Twin", body: `queue\n\n## Two\n${long("filler")} queue\n\n## Three\n${long("filler")} worker` });
+  await wiki.createPage({ title: "Half", body: "queue soup" });
+  assert.deepEqual(await relatedPages(db, id), [], "nothing before it's indexed");
+  await vectors.indexPending();
+  const sent = embedder.sent.length;
+  assert.deepEqual((await relatedPages(db, id)).map((r) => r.slug), ["twin", "half"]);
+  assert.equal((await relatedPages(db, id, 1)).length, 1);
+  assert.equal(embedder.sent.length, sent, "nothing is sent");
+  const folder = await wiki.getPage("queue-folder");
+  assert.deepEqual(await relatedPages(db, folder.id), [], "an empty page has none");
+  const plain = await pgliteDb();
+  await assert.rejects(relatedPages(plain, 1), { code: "42P01" });
 });
